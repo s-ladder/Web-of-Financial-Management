@@ -83,7 +83,7 @@ function createPostgresAdapter(query, close, connect) {
     get: async (statement, ...params) => (await query(numbered(statement), params)).rows[0],
     all: async (statement, ...params) => (await query(numbered(statement), params)).rows,
     run: async (statement, ...params) => {
-      const returnsId = /^\s*INSERT\s+INTO\s+(?:users|transactions|households)\b/i.test(statement) && !/\bRETURNING\b/i.test(statement);
+      const returnsId = /^\s*INSERT\s+INTO\s+(?:users|transactions|households|ledger_access_requests)\b/i.test(statement) && !/\bRETURNING\b/i.test(statement);
       const sql = numbered(returnsId ? `${statement} RETURNING id` : statement);
       const result = await query(sql, params);
       return {
@@ -120,9 +120,11 @@ const postgresSchema = `
     password_hash TEXT NOT NULL,
     password_salt TEXT NOT NULL,
     profile_type TEXT NOT NULL DEFAULT 'student' CHECK (profile_type IN ('student', 'employee', 'family')),
+    is_guest BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_type TEXT NOT NULL DEFAULT 'student' CHECK (profile_type IN ('student', 'employee', 'family'));
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS is_guest BOOLEAN NOT NULL DEFAULT FALSE;
   CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -145,6 +147,19 @@ const postgresSchema = `
   );
   CREATE INDEX IF NOT EXISTS household_members_user ON household_members(user_id, household_id);
   CREATE UNIQUE INDEX IF NOT EXISTS household_members_one_per_user ON household_members(user_id);
+  CREATE TABLE IF NOT EXISTS ledger_access_requests (
+    id BIGSERIAL PRIMARY KEY,
+    household_id BIGINT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+    requester_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    target_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    responded_at TIMESTAMPTZ,
+    CHECK (requester_id <> target_id),
+    UNIQUE (household_id, requester_id, target_id)
+  );
+  CREATE INDEX IF NOT EXISTS ledger_access_target ON ledger_access_requests(target_id, status);
+  CREATE INDEX IF NOT EXISTS ledger_access_requester ON ledger_access_requests(requester_id, status);
   CREATE TABLE IF NOT EXISTS transactions (
     id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -204,6 +219,7 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
       password_hash TEXT NOT NULL,
       password_salt TEXT NOT NULL,
       profile_type TEXT NOT NULL DEFAULT 'student',
+    is_guest INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE IF NOT EXISTS sessions (
@@ -228,6 +244,19 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
     );
     CREATE INDEX IF NOT EXISTS household_members_user ON household_members(user_id, household_id);
     CREATE UNIQUE INDEX IF NOT EXISTS household_members_one_per_user ON household_members(user_id);
+    CREATE TABLE IF NOT EXISTS ledger_access_requests (
+      id INTEGER PRIMARY KEY,
+      household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      responded_at TEXT,
+      CHECK (requester_id <> target_id),
+      UNIQUE (household_id, requester_id, target_id)
+    );
+    CREATE INDEX IF NOT EXISTS ledger_access_target ON ledger_access_requests(target_id, status);
+    CREATE INDEX IF NOT EXISTS ledger_access_requester ON ledger_access_requests(requester_id, status);
     CREATE TABLE IF NOT EXISTS transactions (
       id INTEGER PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -250,6 +279,9 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
   const userColumns = connection.prepare('PRAGMA table_info(users)').all();
   if (!userColumns.some((column) => column.name === 'profile_type')) {
     db.exec("ALTER TABLE users ADD COLUMN profile_type TEXT NOT NULL DEFAULT 'student'");
+  }
+  if (!userColumns.some((column) => column.name === 'is_guest')) {
+    db.exec('ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0');
   }
   const transactionColumns = connection.prepare('PRAGMA table_info(transactions)').all();
   if (!transactionColumns.some((column) => column.name === 'household_id')) {

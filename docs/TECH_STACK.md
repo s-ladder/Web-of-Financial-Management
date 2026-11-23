@@ -44,15 +44,16 @@ Express（server/index.js、server/app.js）
 
 | 表 | 主要字段 | 用途 |
 | --- | --- | --- |
-| `users` | `id`、`name`、`email`、`password_hash`、`password_salt`、`profile_type`、`created_at` | 账户与密码凭据。邮箱有唯一约束；`profile_type` 为 `student`、`employee` 或 `family`。 |
+| `users` | `id`、`name`、`email`、`password_hash`、`password_salt`、`profile_type`、`is_guest`、`created_at` | 账户与密码凭据。邮箱有唯一约束；`profile_type` 为 `student`、`employee` 或 `family`；`is_guest` 标识游客会话账户。 |
 | `sessions` | `token_hash`、`user_id`、`expires_at` | 服务端会话记录；用户外键带 `ON DELETE CASCADE`。 |
 | `households` | `id`、`name`、`invite_code`、`created_by`、`created_at` | 家庭账本及其唯一邀请码。 |
 | `household_members` | `household_id`、`user_id`、`role`、`joined_at` | 家庭成员关系；角色为 `owner` 或 `member`，每个账户最多属于一个家庭组。 |
+| `ledger_access_requests` | `id`、`household_id`、`requester_id`、`target_id`、`status`、`created_at`、`responded_at` | 家庭成员之间访问个人账本的授权请求；状态为 `pending`、`approved` 或 `rejected`，同一方向同一家庭组只保留一条请求。 |
 | `transactions` | `id`、`user_id`、`household_id`、`kind`、`amount`、`category`、`project`、`note`、`occurred_on`、`detail_time`、`location`、`content`、`created_at` | 收支流水；`user_id` 表示记录人，`household_id` 为空表示个人账本，非空表示共享家庭账本。项目用于标注消费场景，`note` 为旧版兼容字段。具体时间、地点、内容为可空字段，日期与时间分列保存。 |
 
 金额在数据库中以整数分保存，输入金额限制为正数且不超过 1 亿元；日期以 `YYYY-MM-DD` 字符串保存，具体时间以 `HH:mm:ss` 文本保存。学生身份的新建表单默认预填“学校”，用户仍可修改或清空；兼容旧接口或不含地点列的旧 CSV 时才为学生补上“学校”。为旧版 transactions 表增加 `project` 字段时，会将原 `note` 复制到 `project`；`note` 列保留作为数据兼容字段，已填备注因此转为项目，不会丢失。SQLite 使用 `INTEGER` 主键和金额，PostgreSQL 使用 `BIGSERIAL` 主键和 `BIGINT` 金额。
 
-所有账户共享数据库和相同表结构，**不是**每位用户独立数据库或独立 schema。隔离依靠服务端会话确定的用户 ID、家庭成员关系与查询条件实现。个人账本查询会同时限定当前 `user_id` 与 `household_id IS NULL`；家庭模式先由服务端确认成员关系，再限定到成员所属的单一 `household_id`。流水新增或导入时，记录人 ID 来自会话，账本归属由已验证的请求范围决定，不接受客户端传入其他用户或家庭的 ID。家庭组任意成员可查看、修改、删除共享流水；创建者可更换邀请码和移除普通成员，普通成员可退出。项目没有数据库行级安全策略（RLS），因此隔离边界在应用代码中。
+所有账户共享数据库和相同表结构，**不是**每位用户独立数据库或独立 schema。隔离依靠服务端会话确定的用户 ID、家庭成员关系与查询条件实现。个人账本查询会同时限定当前 `user_id` 与 `household_id IS NULL`；家庭模式先由服务端确认成员关系，再限定到成员所属的单一 `household_id`。流水新增或导入时，记录人 ID 来自会话，账本归属由已验证的请求范围决定，不接受客户端传入其他用户或家庭的 ID。家庭组任意成员可查看、修改、删除共享流水；创建者可更换邀请码和移除普通成员，普通成员可退出。跨成员个人账本访问必须匹配同一家庭组中的 `approved` 请求；获得授权的成员账本会设置应用层 `readOnly` 标志，只允许查询和导出。项目没有数据库行级安全策略（RLS），因此隔离边界在应用代码中。
 
 身份类型保存于 `users.profile_type`，仅用于个性化收入/支出分类和界面提示；它不是权限角色。家庭账本模式会使用家庭分类模板。创建家庭组或通过邀请码加入不会把用户个人流水迁移到家庭账本，原有个人账目保持私有。每个账户目前最多加入一个家庭组；邀请码为随机 10 位十六进制字符串，可由创建者更换。创建者不能直接退出或删除家庭组。
 
@@ -61,6 +62,7 @@ Express（server/index.js、server/app.js）
 ## 认证、会话与安全
 
 - 注册密码要求 8–72 位并同时包含英文字母和数字。每个账户生成 16 字节随机盐，使用 Node.js `scrypt` 派生 64 字节密码哈希；登录采用 `timingSafeEqual` 比较哈希，账户不存在时也执行一次哈希运算。
+- 游客入口 `POST /api/auth/guest` 会创建一个随机内部邮箱、学生分类和不可登录的随机凭据，再使用同样的服务端 Cookie 会话；游客可以完整体验个人流水、统计、导入和导出，但家庭组端点统一拒绝。游客不会看到家庭组导航。
 - 登录或注册成功时生成 32 字节随机会话令牌，以 Base64URL 编码交给浏览器；数据库只保存令牌的 SHA-256 哈希。会话有效期为 7 天，不依赖进程内存，数据库保持可用时应用重启后仍可验证。登出会删除该会话记录并清空 Cookie。
 - Cookie 名为 `fencun_session`，设置 `HttpOnly`、`SameSite=Lax`、`Path=/` 和 7 天 `Max-Age`；生产模式另加 `Secure`。生产模式信任一个反向代理跳数，以支持部署平台代理后的请求信息。
 - 服务端关闭 `X-Powered-By`，并设置 `X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy` 和 Content Security Policy。CSP 的样式策略允许 `'unsafe-inline'`。JSON 请求体上限为 64 KB；导入 CSV 请求上限为 2 MB。参数值通过数据库绑定参数传递。
@@ -82,6 +84,7 @@ Express（server/index.js、server/app.js）
 | `POST /api/auth/login` | 公开 | 验证账户并创建会话。 |
 | `POST /api/auth/logout` | Cookie 可选 | 删除当前会话并清理 Cookie。 |
 | `POST /api/auth/demo` | 仅演示模式 | 创建演示账户会话；生产禁用。 |
+| `POST /api/auth/guest` | 公开 | 创建游客会话；允许个人账本主要功能，不开放家庭组。 |
 | `GET /api/categories` | 登录 | 返回收入与支出分类。 |
 | `GET /api/dashboard?month=YYYY-MM` | 登录 | 返回月度汇总、上月对照、完整支出分类、逐日收支、最大单笔支出、最近六个月趋势和最近记录。 |
 | `GET /api/transactions?month=YYYY-MM&kind=expense&q=...` | 登录 | 按月份、类型和分类/项目/时间/地点/内容搜索流水；单次最多返回 1,000 条。 |
@@ -90,6 +93,8 @@ Express（server/index.js、server/app.js）
 | `DELETE /api/transactions/:id` | 登录 | 删除当前用户拥有的流水，成功返回 `204`。 |
 | `GET /api/export.csv` | 登录 | 导出当前用户全部流水。 |
 | `POST /api/import.csv` | 登录 | 校验并原子导入当前用户的 CSV 流水。 |
+| `POST /api/household/access-requests` | 登录且已加入家庭组 | 向同家庭成员申请查看对方个人账本。 |
+| `PATCH /api/household/access-requests/:requestId` | 目标成员 | 使用 `action=approve` 或 `action=reject` 处理访问请求。 |
 
 月参数无效或缺失时使用服务端当前月份。搜索字符串最多取 80 个字符。接口只提供当前应用需要的功能，没有通用分页、排序或公开 API Token 认证。
 
@@ -98,6 +103,7 @@ Express（server/index.js、server/app.js）
 - `public/index.html` 提供登录/注册、总览、流水列表和录入对话框的静态骨架；`public/app.js` 作为原生 ES module 执行，不经过转译或打包。
 - 页面通过 DOM API 建立流水行、分类列表和图表；收支走势图支持最近六个月按月查看或选择月份后按日查看，并以原生 SVG 绘制；每日支出分析图同样使用 SVG，分类占比、月份比较条以 CSS 宽度条显示，不依赖图表库。`Intl.NumberFormat` 用于人民币显示，`Intl.DateTimeFormat` 用于日期展示。
 - 总览提供月度收支汇总、可切换的月度/逐日收支趋势和前六个支出分类；独立的“数据分析”视图提供支出环比、按有支出的日期计算的日均支出、结余率、消费天数、逐日支出图、上月收入/支出对照、全部支出分类占比和最大单笔支出。
+- 游客界面复用同一套个人账本页面，因此无需注册即可体验新增、修改、删除、统计分析、CSV 导入和导出；游客会隐藏家庭组导航。登录成员在家庭组页面可向其他成员发起个人账本访问申请，获得同意后通过顶部“成员账本”标签进入只读视图。
 - 所有分析数据由已登录用户的服务端查询产生，并按会话中的 `user_id` 过滤。选月后，汇总、对照、分类、逐日序列和最大单笔使用同一个月参数；逐日数组包含该月的每个自然日，没有流水的日期以 0 元显示。
 - 分析口径：支出环比为 `(本月支出 - 上月支出) / 上月支出`，上月没有支出时显示“新基准”而不伪造百分比；有消费日均为本月支出总额除以至少有一笔支出的日期数；结余率为 `(本月收入 - 本月支出) / 本月收入`，无收入时不计算。它们仅描述账本已录入流水，不是预算预测或投资回报指标。
 - 登录欢迎区使用项目内静态图片 `public/images/welcome-landscape.jpg`；图片在部署前已本地化，不依赖浏览器访问第三方图片 CDN。图片来自 Unsplash，并在页面标注来源；Unsplash 官方许可允许在遵守其条款的前提下免费使用图片，署名虽非必需但受到鼓励。请查看[Unsplash License](https://unsplash.com/license)。
@@ -151,7 +157,7 @@ Neon CLI 将当前代码目录关联到 Neon 项目和 `production` 分支。`.n
 
 1. 在 Neon 选择 PostgreSQL 项目与分支；Web 应用使用池化连接串。Neon CLI 可把项目环境变量拉取到本机 `.env.local`。
 2. 将代码推送到 Render 可访问的 Git 仓库，在 Render 创建 Blueprint 部署。
-3. 在 Render 环境变量中填写池化的 `DATABASE_URL`，不要提交连接串或数据库密码。Neon 本地 `.env.local` 不会自动传到 Render。应用启动时会在该连接所选数据库/schema 的默认搜索路径中创建三张表。
+3. 在 Render 环境变量中填写池化的 `DATABASE_URL`，不要提交连接串或数据库密码。Neon 本地 `.env.local` 不会自动传到 Render。应用启动时会在该连接所选数据库/schema 的默认搜索路径中创建账户、会话、家庭、成员、访问请求和流水相关表。
 4. 等待 `/api/config` 健康检查通过后，使用 Render 提供的服务地址访问并注册账户。生产模式不会提供演示账户。
 
 `render.yaml` 没有声明持久磁盘。Render Free Web Service 会在 15 分钟没有入站请求后休眠，并使用临时文件系统；因此云端应使用 Neon 等外部持久 PostgreSQL，而不要把服务目录中的 SQLite 当作可靠存储。Render 会分配一个公开的 `*.onrender.com` 子域名，可先用于课程演示；它不是注册在个人名下的域名。Render 支持绑定自有域名，但域名注册与 DNS 仍需自行处理。Neon 免费计划截至 2026-11-14 的官方说明为每项目每月 100 CU-hours、1 GB 存储；额度及快照/恢复能力可能调整，应以[Render 免费服务文档](https://render.com/docs/free)、[Render 自定义域名文档](https://render.com/docs/custom-domains)和[Neon 免费额度文档](https://neon.com/docs/introduction/provisioned-compute#free-tier)为准。不要把免费额度视作 SLA 或数据库备份方案。
@@ -163,9 +169,10 @@ Render 的 `/api/config` 健康检查只返回应用配置，不执行数据库�
 - **同一套 API 对接两种数据库：** SQLite 适合无需外部服务的本地演示；PostgreSQL 适合部署到临时文件系统之外。适配器减少业务层重复，但数据库 schema、类型和邮箱排序规则仍有差异。
 - **行级用户隔离：** 共享 schema，通过绑定当前会话用户 ID 限定流水，部署简单；不是数据库级 RLS，未来新增查询/导出接口必须持续加入所有者过滤。
 - **家庭共享账本：** `household_members` 授权访问一个家庭 `household_id`；个人流水通过 `household_id IS NULL` 与家庭流水隔离。邀请码没有自动过期时间；家庭成员均可编辑与删除共享流水，创建者可更换邀请码和移除普通成员，当前没有细粒度权限和审计日志。
+- **游客与个人账本授权：** 游客使用随机内部账户体验个人功能，不进入家庭组；家庭成员之间的个人账本访问通过 `ledger_access_requests` 建立双向授权关系，审批后以只读方式查询，写接口和导入接口会返回 `403`。当前没有访问授权过期、撤销按钮或细粒度字段级脱敏。
 - **身份只是分类模板：** 学生、上班族、家庭身份不会限制用户账户权限；更改身份设置与成员资料管理尚未提供。
 - **SQLite API 是同步的：** `DatabaseSync` 调用虽然被包装成适配器 Promise，但底层 I/O 仍在 Node 主线程同步执行。对并发较高或持续生产负载不理想；部署选择 PostgreSQL 也避免依赖临时 SQLite 文件。
-- **轻量启动迁移：** 启动会为旧 schema 补齐 `users.profile_type`、`transactions.household_id`、`detail_time`、`location` 和 `content`，并创建家庭相关表和索引；三个可选流水字段以空值兼容旧行，不会回填或更新已录入的账目。项目尚无独立的版本化迁移工具；更复杂的数据回填或约束变更应采用显式迁移脚本并验证两种数据库。
+- **轻量启动迁移：** 启动会为旧 schema 补齐 `users.profile_type`、`users.is_guest`、`transactions.household_id`、`detail_time`、`location` 和 `content`，并创建家庭及访问请求相关表和索引；可选流水字段以空值兼容旧行，不会回填或更新已录入的账目。项目尚无独立的版本化迁移工具；更复杂的数据回填或约束变更应采用显式迁移脚本并验证两种数据库。
 - **PostgreSQL 占位符转换很轻量：** 适配器通过正则把每个 `?` 替换成 `$n`，不是 SQL 解析器；当前 SQL 参数位点符合该约定，但将来 SQL 字符串字面量或注释中若出现问号，转换可能出错。
 - **内存限流有部署边界：** 登录失败计数存在单进程 `Map` 中，扩展多个实例后计数不共享；应用重启会重置计数。
 - **列表不分页：** 月度流水接口最多返回 1,000 条，没有游标/偏移分页；超出上限时 UI 无法浏览该月全部记录。CSV 导出不受此列表上限影响。

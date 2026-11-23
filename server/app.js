@@ -18,7 +18,13 @@ function hashSessionToken(token) {
 }
 
 function publicUser(row) {
-  return { id: Number(row.id), name: row.name, email: row.email, profileType: row.profileType ?? 'student' };
+  return {
+    id: Number(row.id),
+    name: row.name,
+    email: row.email,
+    profileType: row.profileType ?? 'student',
+    isGuest: Boolean(row.isGuest),
+  };
 }
 
 function cookieValue(header, name) {
@@ -186,7 +192,7 @@ export async function createApp({
       if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', hashSessionToken(token));
       return res.status(401).json({ error: '请先登录。' });
     }
-    const row = await db.get('SELECT id, name, email, profile_type AS "profileType" FROM users WHERE id = ?', session.userId);
+    const row = await db.get('SELECT id, name, email, profile_type AS "profileType", is_guest AS "isGuest" FROM users WHERE id = ?', session.userId);
     if (!row) {
       await db.run('DELETE FROM sessions WHERE token_hash = ?', hashSessionToken(token));
       return res.status(401).json({ error: '登录已失效，请重新登录。' });
@@ -197,12 +203,63 @@ export async function createApp({
 
   async function requireLedger(req, res, next) {
     if (req.query.scope === 'household') {
+      if (req.user.isGuest) return res.status(403).json({ error: '游客模式暂不支持家庭组，请登录后使用。' });
       const membership = await db.get('SELECT household_id AS "householdId" FROM household_members WHERE user_id = ?', req.user.id);
       if (!membership) return res.status(404).json({ error: '你还没有加入家庭组。' });
-      req.ledger = { condition: 'household_id = ?', value: Number(membership.householdId), householdId: Number(membership.householdId) };
+      req.ledger = {
+        condition: 'household_id = ?',
+        value: Number(membership.householdId),
+        householdId: Number(membership.householdId),
+        profileType: 'family',
+        readOnly: false,
+      };
+    } else if (req.query.scope === 'member') {
+      if (req.user.isGuest) return res.status(403).json({ error: '游客模式暂不支持查看家庭成员账本。' });
+      const memberId = Number(req.query.memberId);
+      if (!Number.isSafeInteger(memberId) || memberId < 1 || memberId === req.user.id) {
+        return res.status(400).json({ error: '请选择有效的家庭成员账本。' });
+      }
+      const membership = await db.get('SELECT household_id AS "householdId" FROM household_members WHERE user_id = ?', req.user.id);
+      if (!membership) return res.status(404).json({ error: '你还没有加入家庭组。' });
+      const targetMembership = await db.get(
+        'SELECT household_id AS "householdId" FROM household_members WHERE household_id = ? AND user_id = ?',
+        membership.householdId, memberId,
+      );
+      if (!targetMembership) return res.status(404).json({ error: '该用户不是当前家庭组成员。' });
+      const access = await db.get(`
+        SELECT id FROM ledger_access_requests
+        WHERE household_id = ? AND requester_id = ? AND target_id = ? AND status = 'approved'
+      `, membership.householdId, req.user.id, memberId);
+      if (!access) return res.status(403).json({ error: '查看成员个人账本前，需要先获得对方同意。' });
+      const target = await db.get('SELECT profile_type AS "profileType" FROM users WHERE id = ?', memberId);
+      req.ledger = {
+        condition: 'user_id = ? AND household_id IS NULL',
+        value: memberId,
+        householdId: null,
+        profileType: target?.profileType ?? 'student',
+        readOnly: true,
+        ownerUserId: memberId,
+      };
     } else {
-      req.ledger = { condition: 'user_id = ? AND household_id IS NULL', value: req.user.id, householdId: null };
+      req.ledger = {
+        condition: 'user_id = ? AND household_id IS NULL',
+        value: req.user.id,
+        householdId: null,
+        profileType: req.user.profileType,
+        readOnly: false,
+        ownerUserId: req.user.id,
+      };
     }
+    return next();
+  }
+
+  function requireRegisteredUser(req, res, next) {
+    if (req.user.isGuest) return res.status(403).json({ error: '游客模式暂不支持家庭组，请登录后使用。' });
+    return next();
+  }
+
+  function requireWritableLedger(req, res, next) {
+    if (req.ledger?.readOnly) return res.status(403).json({ error: '当前为只读访问，只能查看和导出。' });
     return next();
   }
 
@@ -218,10 +275,45 @@ export async function createApp({
       FROM household_members hm JOIN users u ON u.id = hm.user_id
       WHERE hm.household_id = ? ORDER BY CASE hm.role WHEN 'owner' THEN 0 ELSE 1 END, hm.joined_at
     `, household.id);
+    const accessRows = await db.all(`
+      SELECT ar.id, ar.requester_id AS "requesterId", ar.target_id AS "targetId", ar.status,
+        ar.created_at AS "createdAt", ar.responded_at AS "respondedAt",
+        requester.name AS "requesterName", target.name AS "targetName"
+      FROM ledger_access_requests ar
+      JOIN users requester ON requester.id = ar.requester_id
+      JOIN users target ON target.id = ar.target_id
+      WHERE ar.household_id = ?
+      ORDER BY ar.created_at DESC, ar.id DESC
+    `, household.id);
+    const accessFor = (memberId) => {
+      const outgoing = accessRows.find((request) => Number(request.requesterId) === Number(userId) && Number(request.targetId) === Number(memberId));
+      const incoming = accessRows.find((request) => Number(request.requesterId) === Number(memberId) && Number(request.targetId) === Number(userId));
+      const compact = (request) => request ? { id: Number(request.id), status: request.status, createdAt: request.createdAt } : null;
+      return {
+        outgoing: compact(outgoing),
+        incoming: compact(incoming),
+        canView: outgoing?.status === 'approved',
+        canBeViewedBy: incoming?.status === 'approved',
+      };
+    };
+    const compactRequest = (request) => ({
+      id: Number(request.id),
+      requesterId: Number(request.requesterId),
+      targetId: Number(request.targetId),
+      status: request.status,
+      createdAt: request.createdAt,
+      respondedAt: request.respondedAt,
+      requesterName: request.requesterName,
+      targetName: request.targetName,
+    });
     return {
       ...household,
       id: Number(household.id),
-      members: members.map((member) => ({ ...member, id: Number(member.id) })),
+      members: members.map((member) => ({ ...member, id: Number(member.id), access: accessFor(member.id) })),
+      accessRequests: {
+        incoming: accessRows.filter((request) => Number(request.targetId) === Number(userId)).map(compactRequest),
+        outgoing: accessRows.filter((request) => Number(request.requesterId) === Number(userId)).map(compactRequest),
+      },
     };
   }
 
@@ -248,7 +340,7 @@ export async function createApp({
     const token = cookieValue(req.headers.cookie, sessionCookie);
     const session = await db.get('SELECT user_id AS "userId", expires_at AS "expiresAt" FROM sessions WHERE token_hash = ?', hashSessionToken(token));
     if (!session || session.expiresAt <= Date.now()) return res.status(401).json({ error: '请先登录。' });
-    const user = await db.get('SELECT id, name, email, profile_type AS "profileType" FROM users WHERE id = ?', session.userId);
+    const user = await db.get('SELECT id, name, email, profile_type AS "profileType", is_guest AS "isGuest" FROM users WHERE id = ?', session.userId);
     if (!user) return res.status(401).json({ error: '请先登录。' });
     return res.json({ user: publicUser(user), household: await householdDetails(Number(user.id)), demoMode });
   });
@@ -283,7 +375,7 @@ export async function createApp({
   app.post('/api/auth/login', rateLimitAuth, async (req, res) => {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const row = await db.get('SELECT id, name, email, profile_type AS "profileType", password_hash, password_salt FROM users WHERE email = ?', email);
+    const row = await db.get('SELECT id, name, email, profile_type AS "profileType", is_guest AS "isGuest", password_hash, password_salt FROM users WHERE email = ?', email);
     const salt = row?.password_salt ?? '0'.repeat(32);
     const storedHash = row?.password_hash ?? '0'.repeat(128);
     const attemptedHash = (await scrypt(password.slice(0, 72), salt, 64)).toString('hex');
@@ -299,10 +391,28 @@ export async function createApp({
 
   app.post('/api/auth/demo', async (req, res) => {
     if (!demoMode) return res.status(404).json({ error: '找不到演示账户。' });
-    const user = await db.get('SELECT id, name, email, profile_type AS "profileType" FROM users WHERE email = ?', 'demo@fencun.local');
+    const user = await db.get('SELECT id, name, email, profile_type AS "profileType", is_guest AS "isGuest" FROM users WHERE email = ?', 'demo@fencun.local');
     if (!user) return res.status(404).json({ error: '找不到演示账户。' });
     await setSession(res, user.id);
     return res.json({ user: publicUser(user) });
+  });
+
+  app.post('/api/auth/guest', async (_req, res) => {
+    const name = '游客';
+    const email = `guest-${randomBytes(10).toString('hex')}@fencun.local`;
+    const salt = randomBytes(16).toString('hex');
+    const passwordHash = randomBytes(64).toString('hex');
+    try {
+      const result = await db.run(`
+        INSERT INTO users (name, email, password_hash, password_salt, profile_type, is_guest)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `, name, email, passwordHash, salt, 'student', true);
+      const user = { id: Number(result.lastInsertRowid), name, email, profileType: 'student', isGuest: true };
+      await setSession(res, user.id);
+      return res.status(201).json({ user });
+    } catch {
+      return res.status(500).json({ error: '游客模式暂时无法启动，请稍后再试。' });
+    }
   });
 
   app.post('/api/auth/logout', async (req, res) => {
@@ -310,11 +420,11 @@ export async function createApp({
     return res.status(204).end();
   });
 
-  app.get('/api/categories', requireUser, requireLedger, (req, res) => res.json(categoriesForProfile(req.ledger.householdId ? 'family' : req.user.profileType)));
+  app.get('/api/categories', requireUser, requireLedger, (req, res) => res.json(categoriesForProfile(req.ledger.profileType)));
 
-  app.get('/api/household', requireUser, async (req, res) => res.json({ household: await householdDetails(req.user.id) }));
+  app.get('/api/household', requireUser, requireRegisteredUser, async (req, res) => res.json({ household: await householdDetails(req.user.id) }));
 
-  app.post('/api/household', requireUser, async (req, res) => {
+  app.post('/api/household', requireUser, requireRegisteredUser, async (req, res) => {
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     if (name.length < 2 || name.length > 40) return res.status(400).json({ error: '家庭组名称需为 2 到 40 个字。' });
     if (await db.get('SELECT household_id FROM household_members WHERE user_id = ?', req.user.id)) {
@@ -337,7 +447,7 @@ export async function createApp({
     }
   });
 
-  app.post('/api/household/join', requireUser, async (req, res) => {
+  app.post('/api/household/join', requireUser, requireRegisteredUser, async (req, res) => {
     const inviteCode = typeof req.body?.inviteCode === 'string' ? req.body.inviteCode.trim().toUpperCase() : '';
     if (!/^[A-F0-9]{10}$/.test(inviteCode)) return res.status(400).json({ error: '请输入 10 位家庭邀请码。' });
     const existing = await db.get('SELECT household_id FROM household_members WHERE user_id = ?', req.user.id);
@@ -356,15 +466,16 @@ export async function createApp({
     }
   });
 
-  app.delete('/api/household/leave', requireUser, async (req, res) => {
+  app.delete('/api/household/leave', requireUser, requireRegisteredUser, async (req, res) => {
     const membership = await db.get('SELECT household_id AS "householdId", role FROM household_members WHERE user_id = ?', req.user.id);
     if (!membership) return res.status(404).json({ error: '你当前没有加入家庭组。' });
     if (membership.role === 'owner') return res.status(409).json({ error: '创建者不能直接退出，以免家庭账本失去管理员。' });
+    await db.run('DELETE FROM ledger_access_requests WHERE household_id = ? AND (requester_id = ? OR target_id = ?)', membership.householdId, req.user.id, req.user.id);
     await db.run('DELETE FROM household_members WHERE household_id = ? AND user_id = ?', membership.householdId, req.user.id);
     return res.status(204).end();
   });
 
-  app.post('/api/household/invite-code', requireUser, async (req, res) => {
+  app.post('/api/household/invite-code', requireUser, requireRegisteredUser, async (req, res) => {
     const membership = await db.get('SELECT household_id AS "householdId", role FROM household_members WHERE user_id = ?', req.user.id);
     if (!membership) return res.status(404).json({ error: '你当前没有加入家庭组。' });
     if (membership.role !== 'owner') return res.status(403).json({ error: '只有家庭组创建者可以更换邀请码。' });
@@ -373,7 +484,7 @@ export async function createApp({
     return res.json({ household: await householdDetails(req.user.id) });
   });
 
-  app.delete('/api/household/members/:userId', requireUser, async (req, res) => {
+  app.delete('/api/household/members/:userId', requireUser, requireRegisteredUser, async (req, res) => {
     const membership = await db.get('SELECT household_id AS "householdId", role FROM household_members WHERE user_id = ?', req.user.id);
     if (!membership) return res.status(404).json({ error: '你当前没有加入家庭组。' });
     if (membership.role !== 'owner') return res.status(403).json({ error: '只有家庭组创建者可以移除成员。' });
@@ -386,6 +497,56 @@ export async function createApp({
       membership.householdId, memberId,
     );
     if (!removed.changes) return res.status(404).json({ error: '找不到可移除的家庭成员。' });
+    await db.run('DELETE FROM ledger_access_requests WHERE household_id = ? AND (requester_id = ? OR target_id = ?)', membership.householdId, memberId, memberId);
+    return res.json({ household: await householdDetails(req.user.id) });
+  });
+
+  app.post('/api/household/access-requests', requireUser, requireRegisteredUser, async (req, res) => {
+    const targetId = Number(req.body?.targetUserId);
+    if (!Number.isSafeInteger(targetId) || targetId < 1 || targetId === req.user.id) {
+      return res.status(400).json({ error: '请选择有效的家庭成员。' });
+    }
+    const membership = await db.get('SELECT household_id AS "householdId" FROM household_members WHERE user_id = ?', req.user.id);
+    if (!membership) return res.status(404).json({ error: '你还没有加入家庭组。' });
+    const target = await db.get(
+      'SELECT u.id FROM household_members hm JOIN users u ON u.id = hm.user_id WHERE hm.household_id = ? AND hm.user_id = ?',
+      membership.householdId, targetId,
+    );
+    if (!target) return res.status(404).json({ error: '该用户不是当前家庭组成员。' });
+    const existing = await db.get(
+      'SELECT id, status FROM ledger_access_requests WHERE household_id = ? AND requester_id = ? AND target_id = ?',
+      membership.householdId, req.user.id, targetId,
+    );
+    if (existing?.status === 'approved') return res.status(409).json({ error: '你已经可以查看该成员的个人账本。' });
+    if (existing?.status === 'pending') return res.status(409).json({ error: '访问请求已经发送，请等待对方同意。' });
+    if (existing) {
+      await db.run("UPDATE ledger_access_requests SET status = 'pending', created_at = CURRENT_TIMESTAMP, responded_at = NULL WHERE id = ?", existing.id);
+    } else {
+      await db.run(
+        'INSERT INTO ledger_access_requests (household_id, requester_id, target_id) VALUES (?, ?, ?)',
+        membership.householdId, req.user.id, targetId,
+      );
+    }
+    return res.status(201).json({ household: await householdDetails(req.user.id) });
+  });
+
+  app.patch('/api/household/access-requests/:requestId', requireUser, requireRegisteredUser, async (req, res) => {
+    const requestId = Number(req.params.requestId);
+    const action = req.body?.action;
+    if (!Number.isSafeInteger(requestId) || requestId < 1 || !['approve', 'reject'].includes(action)) {
+      return res.status(400).json({ error: '访问请求参数无效。' });
+    }
+    const membership = await db.get('SELECT household_id AS "householdId" FROM household_members WHERE user_id = ?', req.user.id);
+    if (!membership) return res.status(404).json({ error: '你还没有加入家庭组。' });
+    const request = await db.get(`
+      SELECT id FROM ledger_access_requests
+      WHERE id = ? AND household_id = ? AND target_id = ? AND status = 'pending'
+    `, requestId, membership.householdId, req.user.id);
+    if (!request) return res.status(404).json({ error: '访问请求不存在或已经处理。' });
+    await db.run(
+      'UPDATE ledger_access_requests SET status = ?, responded_at = CURRENT_TIMESTAMP WHERE id = ?',
+      action === 'approve' ? 'approved' : 'rejected', requestId,
+    );
     return res.json({ household: await householdDetails(req.user.id) });
   });
 
@@ -523,7 +684,7 @@ export async function createApp({
     })) });
   });
 
-  app.post('/api/transactions', requireUser, requireLedger, async (req, res) => {
+  app.post('/api/transactions', requireUser, requireLedger, requireWritableLedger, async (req, res) => {
     const validated = safeTransaction(req.body);
     if (validated.error) return res.status(400).json({ error: validated.error });
     const item = validated.value;
@@ -537,7 +698,7 @@ export async function createApp({
     return res.status(201).json({ id: Number(result.lastInsertRowid), ...item, createdBy: req.user.name });
   });
 
-  app.put('/api/transactions/:id', requireUser, requireLedger, async (req, res) => {
+  app.put('/api/transactions/:id', requireUser, requireLedger, requireWritableLedger, async (req, res) => {
     const transactionId = Number(req.params.id);
     if (!Number.isSafeInteger(transactionId) || transactionId < 1) return res.status(404).json({ error: '找不到这笔记录。' });
     const validated = safeTransaction(req.body);
@@ -561,7 +722,7 @@ export async function createApp({
     return res.json({ id: transactionId, ...item });
   });
 
-  app.delete('/api/transactions/:id', requireUser, requireLedger, async (req, res) => {
+  app.delete('/api/transactions/:id', requireUser, requireLedger, requireWritableLedger, async (req, res) => {
     const transactionId = Number(req.params.id);
     if (!Number.isSafeInteger(transactionId) || transactionId < 1) return res.status(404).json({ error: '找不到这笔记录。' });
     const result = await db.run(`DELETE FROM transactions WHERE id = ? AND ${req.ledger.condition}`, transactionId, req.ledger.value);
@@ -599,7 +760,7 @@ export async function createApp({
     return res.send(`\uFEFF${lines.join('\r\n')}`);
   });
 
-  app.post('/api/import.csv', requireUser, requireLedger, express.text({ type: ['text/csv', 'text/plain'], limit: '2mb' }), async (req, res) => {
+  app.post('/api/import.csv', requireUser, requireLedger, requireWritableLedger, express.text({ type: ['text/csv', 'text/plain'], limit: '2mb' }), async (req, res) => {
     if (typeof req.body !== 'string' || req.body.trim() === '') return res.status(400).json({ error: '请选择非空 CSV 文件。' });
     let rows;
     try {

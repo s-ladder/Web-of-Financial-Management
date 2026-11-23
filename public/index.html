@@ -67,6 +67,9 @@
             <button id="auth-submit" class="button button-primary button-full" type="submit">登录 <svg class="icon"><use href="#i-chevron"/></svg></button>
             <div id="demo-divider" class="auth-divider" hidden><span>或者</span></div>
             <button id="demo-login" class="button button-outline button-full" type="button" hidden>试用演示账本</button>
+             <div class="auth-divider"><span>无需注册</span></div>
+             <button id="guest-login" class="button button-outline button-full" type="button">进入游客模式</button>
+             <p class="guest-login-note">可体验记账、分析、导入导出；家庭组功能登录后开放。</p>
             <p class="auth-switch-line"><span id="auth-switch-label">还没有账号？</span> <button id="auth-switch" class="text-button" type="button">创建账户</button></p>
             <p class="auth-terms">注册即表示你了解，账号与账本数据由服务端安全保存。</p>
           </form>
@@ -82,14 +85,14 @@
             <button class="nav-link is-active" data-view="overview" type="button" title="总览" aria-label="总览"><svg class="icon"><use href="#i-grid"/></svg><span>总览</span></button>
             <button class="nav-link" data-view="analysis" type="button" title="数据分析" aria-label="数据分析"><svg class="icon"><use href="#i-chart"/></svg><span>数据分析</span></button>
             <button class="nav-link" data-view="transactions" type="button" title="收支明细" aria-label="收支明细"><svg class="icon"><use href="#i-receipt"/></svg><span>收支明细</span><span id="nav-count" class="nav-count">0</span></button>
-            <button class="nav-link" data-view="household" type="button" title="家庭组" aria-label="家庭组"><svg class="icon"><use href="#i-home"/></svg><span>家庭组</span></button>
+             <button id="household-nav-link" class="nav-link" data-view="household" type="button" title="家庭组" aria-label="家庭组"><svg class="icon"><use href="#i-home"/></svg><span>家庭组</span></button>
           </nav>
           <section class="sidebar-rule"><span class="nav-section-label">本月概览</span><div class="sidebar-rule-label"><span>生活支出</span><strong id="budget-spent-small">¥0</strong></div><div class="budget-progress-track"><span id="budget-progress-small"></span></div><p id="budget-caption-small">支出占收入 0%</p></section>
           <div class="sidebar-bottom"><div class="sidebar-note"><svg class="icon"><use href="#i-sparkle"/></svg><p>理性规划，<br>也别忘了好好生活。</p></div><div class="sidebar-account"><span id="account-avatar" class="avatar">林</span><span class="account-info"><strong id="account-name">林同学</strong><span id="account-email">demo@fencun.local</span><small id="account-profile">学生账本</small></span><button id="logout-button" class="icon-button logout-button" type="button" aria-label="退出登录" title="退出登录"><svg class="icon"><use href="#i-arrow-left"/></svg></button></div></div>
         </aside>
 
         <section class="main-panel">
-          <header class="topbar"><div id="breadcrumb" class="breadcrumb"><span>工作台</span><svg class="icon"><use href="#i-chevron"/></svg><strong id="breadcrumb-current">总览</strong></div><div class="topbar-right"><span id="today-label" class="today-label"></span><div id="ledger-switch" class="ledger-switch" role="group" aria-label="切换账本"><button class="ledger-tab is-active" data-scope="personal" type="button" aria-pressed="true">个人</button><button id="household-ledger-tab" class="ledger-tab" data-scope="household" type="button" aria-pressed="false" hidden>家庭</button></div><button id="quick-add" class="button button-primary topbar-add" type="button"><svg class="icon"><use href="#i-plus"/></svg><span>记一笔</span></button></div></header>
+          <header class="topbar"><div id="breadcrumb" class="breadcrumb"><span>工作台</span><svg class="icon"><use href="#i-chevron"/></svg><strong id="breadcrumb-current">总览</strong></div><div class="topbar-right"><span id="today-label" class="today-label"></span><div id="ledger-switch" class="ledger-switch" role="group" aria-label="切换账本"><button class="ledger-tab is-active" data-scope="personal" type="button" aria-pressed="true">个人</button><button id="household-ledger-tab" class="ledger-tab" data-scope="household" type="button" aria-pressed="false" hidden>家庭</button><button id="member-ledger-tab" class="ledger-tab" data-scope="member" type="button" aria-pressed="false" hidden>成员账本</button></div><button id="quick-add" class="button button-primary topbar-add" type="button"><svg class="icon"><use href="#i-plus"/></svg><span>记一笔</span></button></div></header>
 
           <div class="page-content">
             <section id="overview-view" class="page-view" aria-label="账本总览">
@@ -148,6 +151,7 @@
                 <div class="household-heading"><div><span class="panel-kicker">YOUR HOUSEHOLD</span><h2 id="household-name">家庭组</h2><p id="household-member-count">0 位成员</p></div><button id="household-leave" class="button button-outline" type="button" hidden>退出家庭组</button></div>
                 <div class="invite-row"><div><span>邀请家人加入</span><strong id="household-invite-code"></strong></div><div class="invite-actions"><button id="household-refresh-invite" class="icon-button" type="button" aria-label="更换邀请码" title="更换邀请码" hidden><svg class="icon"><use href="#i-refresh"/></svg></button><button id="household-copy-invite" class="icon-button" type="button" aria-label="复制邀请码" title="复制邀请码"><svg class="icon"><use href="#i-copy"/></svg></button></div></div>
                 <div class="household-members-heading"><h3>家庭成员</h3><span>共同维护家庭账本</span></div><ul id="household-members" class="household-members"></ul>
+                 <section id="household-access-panel" class="household-access-panel" hidden><div class="household-members-heading"><h3>个人账本访问</h3><span>申请后需对方同意</span></div><p class="household-access-help">家庭账本对成员共享；查看成员的个人账本前，需要先发送访问请求。</p><div id="household-access-incoming" class="access-request-list"></div></section>
               </section>
             </section>
           </div>

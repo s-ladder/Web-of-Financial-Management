@@ -4,11 +4,15 @@ const currency = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maxi
 const dayFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', weekday: 'short' });
 const options = { expense: ['餐饮', '交通', '日用', '居家', '购物', '娱乐', '医疗', '学习', '其他'], income: ['工资', '兼职', '奖金', '退款', '其他'] };
 const categoryIcons = { 餐饮: 'coffee', 交通: 'train', 日用: 'bag', 居家: 'home', 购物: 'bag', 娱乐: 'film', 医疗: 'pill', 学习: 'book', 工资: 'wallet', 兼职: 'user', 奖金: 'gift', 退款: 'arrow-left', 其他: 'receipt' };
-const state = { user: null, profileType: 'student', household: null, ledgerScope: 'personal', categories: options, demo: false, month: currentMonth(), trendMode: 'month', filter: 'all', search: '', records: [], dashboard: null, editing: null, kind: 'expense', recordRequest: 0, overviewRequest: 0 };
+const state = { user: null, isGuest: false, profileType: 'student', household: null, memberView: null, ledgerScope: 'personal', categories: options, demo: false, month: currentMonth(), trendMode: 'month', filter: 'all', search: '', records: [], dashboard: null, editing: null, kind: 'expense', recordRequest: 0, overviewRequest: 0 };
 const profileLabels = { student: '学生账本', employee: '上班族账本', family: '家庭账本' };
 
 function scoped(path) {
-  return `${path}${path.includes('?') ? '&' : '?'}scope=${encodeURIComponent(state.ledgerScope)}`;
+  const [base, queryString = ''] = path.split('?');
+  const params = new URLSearchParams(queryString);
+  params.set('scope', state.ledgerScope);
+  if (state.ledgerScope === 'member' && state.memberView) params.set('memberId', state.memberView.id);
+  return `${base}?${params.toString()}`;
 }
 
 function currentMonth() {
@@ -75,19 +79,27 @@ function setAuthMode(registering) {
 
 function showAuth() {
   state.user = null;
+  state.isGuest = false;
+  state.household = null;
+  state.memberView = null;
   clearWorkspaceData();
   query('#workspace').hidden = true;
   query('#auth-screen').hidden = false;
   query('#demo-divider').hidden = !state.demo;
   query('#demo-login').hidden = !state.demo;
+  query('#guest-login').hidden = false;
   setAuthMode(false);
 }
 
 async function enterWorkspace(user, household = undefined) {
   state.user = user;
+  state.isGuest = Boolean(user.isGuest);
   state.profileType = user.profileType ?? 'student';
+  state.memberView = null;
   state.ledgerScope = 'personal';
-  if (household === undefined) {
+  if (state.isGuest) {
+    household = null;
+  } else if (household === undefined) {
     try {
       household = (await api('/api/household')).household;
     } catch {
@@ -106,15 +118,17 @@ async function enterWorkspace(user, household = undefined) {
   const greeting = hour < 6 ? '夜深了' : hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好';
   query('#welcome-title').firstChild.textContent = `${greeting}，${user.name} `;
   query('#account-name').textContent = user.name;
-  query('#account-email').textContent = user.email;
-  query('#account-profile').textContent = profileLabels[state.profileType] ?? profileLabels.student;
+  query('#account-email').textContent = state.isGuest ? '游客模式 · 当前浏览器体验' : user.email;
+  query('#account-profile').textContent = state.isGuest ? '游客模式 · 学生分类' : profileLabels[state.profileType] ?? profileLabels.student;
   query('#account-avatar').textContent = [...user.name][0];
   query('#welcome-caption').textContent = state.profileType === 'student'
     ? '记录生活费、奖学金与校园日常，慢慢找到自己的节奏。'
     : state.profileType === 'employee'
       ? '把工资、通勤和日常账单安排得清清楚楚。'
       : '看见每位家人的付出，也看见家庭收支全貌。';
-  query('#household-ledger-tab').hidden = !state.household;
+  query('#household-nav-link').hidden = state.isGuest;
+  query('#household-ledger-tab').hidden = state.isGuest || !state.household;
+  query('#member-ledger-tab').hidden = true;
   all('.ledger-tab').forEach((button) => {
     const selected = button.dataset.scope === state.ledgerScope;
     button.classList.toggle('is-active', selected);
@@ -122,6 +136,7 @@ async function enterWorkspace(user, household = undefined) {
   });
   query('#welcome-date').textContent = `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日 · 把今天过好`;
   query('#today-label').textContent = date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+  syncLedgerUi();
   try {
     state.categories = await api(scoped('/api/categories'));
   } catch {
@@ -163,7 +178,26 @@ function clearWorkspaceData() {
   query('#analysis-view').hidden = true;
   query('#transactions-view').hidden = true;
   query('#breadcrumb-current').textContent = '总览';
+  query('#member-ledger-tab').hidden = true;
+  query('#quick-add').hidden = false;
+  query('#import-button').hidden = false;
+  query('[data-empty-add]').hidden = false;
   all('.nav-link').forEach((button) => button.classList.toggle('is-active', button.dataset.view === 'overview'));
+}
+
+function syncLedgerUi() {
+  const readOnly = state.ledgerScope === 'member';
+  query('#quick-add').hidden = readOnly;
+  query('#import-button').hidden = readOnly;
+  query('[data-empty-add]').hidden = readOnly;
+  const memberTab = query('#member-ledger-tab');
+  memberTab.hidden = !state.memberView;
+  memberTab.textContent = state.memberView ? `${state.memberView.name}的账本` : '成员账本';
+  all('.ledger-tab').forEach((button) => {
+    const selected = button.dataset.scope === state.ledgerScope;
+    button.classList.toggle('is-active', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
 }
 
 async function refreshOverview() {
@@ -596,6 +630,7 @@ async function loadRecords() {
   const requestId = ++state.recordRequest;
   const params = new URLSearchParams({ month: state.month });
   params.set('scope', state.ledgerScope);
+  if (state.ledgerScope === 'member' && state.memberView) params.set('memberId', state.memberView.id);
   if (state.filter !== 'all') params.set('kind', state.filter);
   if (state.search) params.set('q', state.search);
   const result = await api(`/api/transactions?${params}`);
@@ -652,7 +687,14 @@ async function loadRecords() {
     const actionCell = document.createElement('td');
     const actions = document.createElement('span');
     actions.className = 'table-actions';
-    actions.append(actionButton('edit', item), actionButton('delete', item));
+    if (state.ledgerScope === 'member') {
+      const readOnly = document.createElement('small');
+      readOnly.className = 'readonly-label';
+      readOnly.textContent = '只读';
+      actions.append(readOnly);
+    } else {
+      actions.append(actionButton('edit', item), actionButton('delete', item));
+    }
     actionCell.append(actions);
     row.append(categoryCell, projectCell, date, amountCell, actionCell);
     body.append(row);
@@ -790,6 +832,7 @@ async function switchView(view) {
     household: { element: query('#household-view'), label: '家庭组' },
   };
   if (!views[view]) return;
+  if (view === 'household' && state.isGuest) return toast('游客模式请登录后使用家庭组。', 'error');
   Object.entries(views).forEach(([key, item]) => { item.element.hidden = key !== view; });
   query('#breadcrumb-current').textContent = views[view].label;
   all('.nav-link').forEach((button) => button.classList.toggle('is-active', button.dataset.view === view));
@@ -814,14 +857,12 @@ function setMonth(value) {
 }
 
 async function switchLedgerScope(scope) {
-  if (scope === 'household' && !state.household) return toast('请先创建或加入家庭组。', 'error');
-  if (!['personal', 'household'].includes(scope) || state.ledgerScope === scope) return;
+  if (scope === 'household' && (!state.household || state.isGuest)) return toast('请先登录并创建或加入家庭组。', 'error');
+  if (scope === 'member' && (!state.memberView || !state.memberView.access?.canView)) return toast('请先获得成员同意后再查看个人账本。', 'error');
+  if (!['personal', 'household', 'member'].includes(scope) || state.ledgerScope === scope) return;
+  if (scope !== 'member') state.memberView = null;
   state.ledgerScope = scope;
-  all('.ledger-tab').forEach((button) => {
-    const selected = button.dataset.scope === scope;
-    button.classList.toggle('is-active', selected);
-    button.setAttribute('aria-pressed', String(selected));
-  });
+  syncLedgerUi();
   try {
     state.categories = await api(scoped('/api/categories'));
   } catch (error) {
@@ -831,6 +872,7 @@ async function switchLedgerScope(scope) {
 }
 
 async function refreshHousehold() {
+  if (state.isGuest) return;
   const result = await api('/api/household');
   state.household = result.household;
   const household = state.household;
@@ -839,7 +881,11 @@ async function refreshHousehold() {
   query('#household-ledger-tab').hidden = !household;
   if (!household) {
     if (state.ledgerScope === 'household') await switchLedgerScope('personal');
+    query('#household-access-panel').hidden = true;
     return;
+  }
+  if (state.ledgerScope === 'member' && (!state.memberView || !household.members.some((member) => member.id === state.memberView.id && member.access?.canView))) {
+    await switchLedgerScope('personal');
   }
   query('#household-name').textContent = household.name;
   query('#household-member-count').textContent = `${household.members.length} 位成员`;
@@ -864,6 +910,32 @@ async function refreshHousehold() {
     role.className = `member-role${member.role === 'owner' ? ' is-owner' : ''}`;
     role.textContent = member.role === 'owner' ? '创建者' : '成员';
     item.append(avatar, details, role);
+    const actions = document.createElement('span');
+    actions.className = 'member-actions';
+    if (member.id !== state.user.id) {
+      if (member.access?.canView) {
+        const view = document.createElement('button');
+        view.className = 'button button-outline member-view';
+        view.type = 'button';
+        view.dataset.userId = member.id;
+        view.textContent = '查看账本';
+        actions.append(view);
+      } else if (member.access?.outgoing?.status === 'pending') {
+        const pending = document.createElement('button');
+        pending.className = 'button button-outline member-request';
+        pending.type = 'button';
+        pending.disabled = true;
+        pending.textContent = '等待同意';
+        actions.append(pending);
+      } else {
+        const request = document.createElement('button');
+        request.className = 'button button-outline member-request';
+        request.type = 'button';
+        request.dataset.userId = member.id;
+        request.textContent = member.access?.outgoing?.status === 'rejected' ? '再次申请' : '请求访问';
+        actions.append(request);
+      }
+    }
     if (household.role === 'owner' && member.role === 'member') {
       const remove = document.createElement('button');
       remove.className = 'icon-button member-remove';
@@ -872,9 +944,41 @@ async function refreshHousehold() {
       remove.title = `移除${member.name}`;
       remove.setAttribute('aria-label', `移除家庭成员 ${member.name}`);
       remove.append(icon('trash'));
-      item.append(remove);
+      actions.append(remove);
     }
+    if (actions.childElementCount) item.append(actions);
     members.append(item);
+  }
+  const accessPanel = query('#household-access-panel');
+  const incomingRoot = query('#household-access-incoming');
+  accessPanel.hidden = household.members.length < 2;
+  incomingRoot.replaceChildren();
+  const pendingRequests = (household.accessRequests?.incoming ?? []).filter((request) => request.status === 'pending');
+  if (!pendingRequests.length) {
+    const empty = document.createElement('p');
+    empty.className = 'access-request-empty';
+    empty.textContent = '暂无待处理的访问请求。成员卡片上的“请求访问”会向对方发送申请。';
+    incomingRoot.append(empty);
+  } else {
+    pendingRequests.forEach((request) => {
+      const row = document.createElement('div');
+      row.className = 'access-request-row';
+      const text = document.createElement('span');
+      text.textContent = `${request.requesterName} 请求查看你的个人账本`;
+      const buttons = document.createElement('span');
+      buttons.className = 'access-request-actions';
+      for (const action of ['approve', 'reject']) {
+        const button = document.createElement('button');
+        button.className = `button ${action === 'approve' ? 'button-primary' : 'button-outline'} access-response`;
+        button.type = 'button';
+        button.dataset.requestId = request.id;
+        button.dataset.action = action;
+        button.textContent = action === 'approve' ? '同意' : '拒绝';
+        buttons.append(button);
+      }
+      row.append(text, buttons);
+      incomingRoot.append(row);
+    });
   }
 }
 
@@ -938,6 +1042,20 @@ function bindEvents() {
     }
   });
 
+  query('#guest-login').addEventListener('click', async (event) => {
+    event.currentTarget.disabled = true;
+    errorMessage(query('#auth-error'));
+    try {
+      const result = await api('/api/auth/guest', { method: 'POST' });
+      await enterWorkspace(result.user, null);
+      toast('已进入游客模式，主要功能均可体验。');
+    } catch (error) {
+      errorMessage(query('#auth-error'), error.message);
+    } finally {
+      event.currentTarget.disabled = false;
+    }
+  });
+
   query('#logout-button').addEventListener('click', async () => {
     try {
       await api('/api/auth/logout', { method: 'POST' });
@@ -974,10 +1092,33 @@ function bindEvents() {
     }
   });
   query('#household-members').addEventListener('click', async (event) => {
-    const button = event.target.closest('.member-remove');
+    const button = event.target.closest('.member-remove, .member-request, .member-view');
     if (!button) return;
     const member = state.household.members.find((item) => String(item.id) === button.dataset.userId);
-    if (!member || !window.confirm(`确定将 ${member.name} 移出家庭组吗？其记录仍保留在家庭账本中。`)) return;
+    if (!member) return;
+    if (button.classList.contains('member-request')) {
+      try {
+        const result = await api('/api/household/access-requests', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ targetUserId: member.id }),
+        });
+        state.household = result.household;
+        await refreshHousehold();
+        toast(`已向 ${member.name} 发送访问请求。`);
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+      return;
+    }
+    if (button.classList.contains('member-view')) {
+      state.memberView = member;
+      if (state.ledgerScope === 'member') state.ledgerScope = 'personal';
+      await switchLedgerScope('member');
+      toast(`已切换到 ${member.name} 的只读账本。`);
+      return;
+    }
+    if (!window.confirm(`确定将 ${member.name} 移出家庭组吗？其记录仍保留在家庭账本中。`)) return;
     try {
       const result = await api(`/api/household/members/${encodeURIComponent(member.id)}`, { method: 'DELETE' });
       state.household = result.household;
@@ -987,11 +1128,30 @@ function bindEvents() {
       toast(error.message, 'error');
     }
   });
+  query('#household-access-incoming').addEventListener('click', async (event) => {
+    const button = event.target.closest('.access-response');
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const result = await api(`/api/household/access-requests/${encodeURIComponent(button.dataset.requestId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: button.dataset.action }),
+      });
+      state.household = result.household;
+      await refreshHousehold();
+      toast(button.dataset.action === 'approve' ? '已同意访问请求。' : '已拒绝访问请求。');
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
   query('#household-leave').addEventListener('click', async () => {
     if (!window.confirm(`确定退出“${state.household.name}”吗？家庭账本记录会保留给其他成员。`)) return;
     try {
       await api('/api/household/leave', { method: 'DELETE' });
-      if (state.ledgerScope === 'household') await switchLedgerScope('personal');
+      if (state.ledgerScope !== 'personal') await switchLedgerScope('personal');
       await refreshHousehold();
       toast('已退出家庭组。');
     } catch (error) {

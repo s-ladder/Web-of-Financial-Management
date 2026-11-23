@@ -271,6 +271,87 @@ test('production mode never exposes the demo account', async (t) => {
   assert.equal((await server.request('/api/auth/demo', { method: 'POST' })).response.status, 404);
 });
 
+test('guest mode supports the main personal ledger workflows but hides household features', async (t) => {
+  const server = await launch(t);
+  const guest = await server.request('/api/auth/guest', { method: 'POST' });
+  assert.equal(guest.response.status, 201);
+  assert.equal(guest.payload.user.isGuest, true);
+  const session = await server.request('/api/session');
+  assert.equal(session.payload.user.isGuest, true);
+
+  const created = await server.request('/api/transactions', {
+    method: 'POST',
+    body: { kind: 'expense', amount: 12.5, category: '餐饮', project: '游客午饭', occurredOn: localDate() },
+  });
+  assert.equal(created.response.status, 201);
+  assert.equal(created.payload.location, '学校');
+  const imported = await server.request('/api/import.csv', {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/csv; charset=utf-8' },
+    body: `date,type,category,amount,project\n${localDate()},income,兼职,20,游客测试收入`,
+  });
+  assert.equal(imported.response.status, 201);
+  assert.equal(imported.payload.imported, 1);
+  assert.equal((await server.request(`/api/dashboard?month=${localDate().slice(0, 7)}`)).payload.summary.count, 2);
+  assert.equal((await server.request('/api/export.csv')).response.status, 200);
+  assert.equal((await server.request('/api/household')).response.status, 403);
+  assert.equal((await server.request('/api/household', { method: 'POST', body: { name: '游客家庭组' } })).response.status, 403);
+});
+
+test('household personal ledger access requires approval and stays read-only', async (t) => {
+  const server = await launch(t);
+  const owner = await register(server, '小林', 'access-owner@example.com', 'family');
+  const member = await register(server, '小郑', 'access-member@example.com', 'student');
+  const created = await server.request('/api/household', {
+    method: 'POST', cookie: owner, body: { name: '访问测试家庭组' },
+  });
+  const joined = await server.request('/api/household/join', {
+    method: 'POST', cookie: member, body: { inviteCode: created.payload.household.inviteCode },
+  });
+  const memberId = joined.payload.household.members.find((item) => item.name === '小郑').id;
+  const ownerId = joined.payload.household.members.find((item) => item.name === '小林').id;
+
+  await server.request('/api/transactions', {
+    method: 'POST', cookie: owner,
+    body: { kind: 'expense', amount: 18, category: '餐饮', project: '创建者账本', occurredOn: localDate() },
+  });
+  await server.request('/api/transactions', {
+    method: 'POST', cookie: member,
+    body: { kind: 'expense', amount: 26, category: '餐饮', project: '成员账本', occurredOn: localDate() },
+  });
+
+  const request = await server.request('/api/household/access-requests', {
+    method: 'POST', cookie: owner, body: { targetUserId: memberId },
+  });
+  assert.equal(request.response.status, 201);
+  const memberHousehold = await server.request('/api/household', { cookie: member });
+  const incoming = memberHousehold.payload.household.accessRequests.incoming.find((item) => item.requesterId === ownerId);
+  assert.equal(incoming.status, 'pending');
+  assert.equal((await server.request(`/api/dashboard?scope=member&memberId=${memberId}`, { cookie: owner })).response.status, 403);
+
+  const approved = await server.request(`/api/household/access-requests/${incoming.id}`, {
+    method: 'PATCH', cookie: member, body: { action: 'approve' },
+  });
+  assert.equal(approved.response.status, 200);
+  const viewed = await server.request(`/api/dashboard?scope=member&memberId=${memberId}`, { cookie: owner });
+  assert.equal(viewed.response.status, 200);
+  assert.equal(viewed.payload.summary.expenses, 2600);
+  assert.equal((await server.request('/api/transactions?scope=member&memberId=' + memberId, {
+    method: 'POST', cookie: owner, body: { kind: 'expense', amount: 10, category: '餐饮', occurredOn: localDate() },
+  })).response.status, 403);
+
+  const reverseRequest = await server.request('/api/household/access-requests', {
+    method: 'POST', cookie: member, body: { targetUserId: ownerId },
+  });
+  assert.equal(reverseRequest.response.status, 201);
+  const ownerHousehold = await server.request('/api/household', { cookie: owner });
+  const reverseIncoming = ownerHousehold.payload.household.accessRequests.incoming.find((item) => item.requesterId === memberId);
+  assert.equal((await server.request(`/api/household/access-requests/${reverseIncoming.id}`, {
+    method: 'PATCH', cookie: owner, body: { action: 'approve' },
+  })).response.status, 200);
+  assert.equal((await server.request(`/api/dashboard?scope=member&memberId=${ownerId}`, { cookie: member })).response.status, 200);
+});
+
 test('HTML and frontend assets are revalidated instead of kept stale', async (t) => {
   const server = await launch(t);
   for (const asset of ['/', '/styles.css', '/app.js']) {

@@ -34,9 +34,11 @@ pnpm dev
 - 新增、编辑、删除收入和支出记录
 - CSV 导入、UTF-8 CSV 导出和可下载的导入模板
 - 多用户注册、登录、退出与服务器端会话
+- 游客模式：无需注册即可体验个人记账、分析、CSV 导入导出；家庭组功能仅登录账户开放
 - 注册时选择学生、上班族或家庭记账身份，按身份展示相应的收入与支出分类
 - 家庭组创建与邀请码加入；家庭成员可共同记录、导入导出并查看家庭汇总
 - 个人账本与家庭账本分开统计；家庭明细显示记录人，成员可退出家庭组
+- 家庭成员可互相申请查看个人账本；对方同意后开放只读查看和导出，不能修改对方流水
 - SQLite 本地持久化、PostgreSQL 云端持久化
 - 基础安全响应头、输入验证、登录失败限速和 1,000 行 CSV 导入上限
 
@@ -60,15 +62,17 @@ Render 自动分配的 `onrender.com` 子域名可用于课堂演示；它不是
 ## API 概览
 
 - `POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/logout`
+- `POST /api/auth/guest`（创建游客会话）
 - `GET /api/session`、`GET /api/config`、`GET /api/categories`
 - `POST /api/household`、`POST /api/household/join`、`GET /api/household`、`DELETE /api/household/leave`
 - `POST /api/household/invite-code`（创建者更换邀请码）、`DELETE /api/household/members/:userId`（创建者移除成员）
-- `GET /api/dashboard?month=YYYY-MM&scope=personal|household`
-- `GET /api/transactions?month=YYYY-MM&kind=expense&q=餐饮&scope=personal|household`
+- `POST /api/household/access-requests`、`PATCH /api/household/access-requests/:requestId`（申请、同意或拒绝成员个人账本访问）
+- `GET /api/dashboard?month=YYYY-MM&scope=personal|household|member&memberId=...`
+- `GET /api/transactions?month=YYYY-MM&kind=expense&q=餐饮&scope=personal|household|member&memberId=...`
 - `POST /api/transactions`、`PUT /api/transactions/:id`、`DELETE /api/transactions/:id`
 - `GET /api/export.csv`、`POST /api/import.csv`
 
-账目新增、修改、删除和导入接口都从已登录会话读取用户 ID，不接受客户端指定的所有者 ID。个人账本只查询 `household_id IS NULL` 的个人流水；家庭账本只查询当前账户所属家庭组的流水。家庭成员均可管理共享流水，明细会显示记录人。每个账户当前最多加入一个家庭组；创建者不能直接退出，但可以更换邀请码和移除成员，其他成员可以退出。邀请码没有过期时间，只能由创建者主动更换，请仅分享给可信任的家人。
+账目新增、修改、删除和导入接口都从已登录会话读取用户 ID，不接受客户端指定的所有者 ID。个人账本只查询 `household_id IS NULL` 的个人流水；家庭账本只查询当前账户所属家庭组的流水。家庭成员均可管理共享流水，明细会显示记录人。游客会话只允许访问自己的个人账本，不能创建或加入家庭组。家庭成员查看他人的个人账本时，必须先创建访问请求并由目标成员同意；授权后的 `scope=member` 只读，不允许新增、修改、删除或导入，但允许查看分析、明细和导出。每个账户当前最多加入一个家庭组；创建者不能直接退出，但可以更换邀请码和移除成员，其他成员可以退出。邀请码没有过期时间，只能由创建者主动更换，请仅分享给可信任的家人。
 
 导出 CSV 时，项目、内容等如果以 `=`, `+`, `-`, `@` 或控制字符开头，会加上文本前缀，避免电子表格把它当成公式执行。
 

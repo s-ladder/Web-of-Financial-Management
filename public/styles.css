@@ -304,6 +304,7 @@ button:disabled { opacity: .65; cursor: wait; }
 .records-tip > .icon { width: 14px; height: 14px; color: #aa9867; }
 .records-tip > .text-button { margin-left: auto; font-size: 9px; }
 .records-table td small { color: var(--muted); font-size: 9px; }
+.readonly-label { color: var(--muted); font-size: 9px; }
 
 .household-setup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 24px; }
 .household-form { display: grid; align-content: start; justify-items: start; gap: 13px; padding: 23px; }
@@ -329,6 +330,15 @@ button:disabled { opacity: .65; cursor: wait; }
 .member-role { margin-left: auto; color: var(--muted); font-size: 9px; }
 .member-role.is-owner { color: #897747; }
 .member-remove { color: #a96c5d; }
+.member-actions { display: inline-flex; align-items: center; gap: 5px; }
+.member-actions .button { min-height: 27px; padding: 0 8px; font-size: 9px; }
+.household-access-panel { margin-top: 24px; padding-top: 1px; border-top: 1px solid var(--line); }
+.household-access-help { margin: 11px 0 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.access-request-list { display: grid; gap: 8px; margin-top: 11px; }
+.access-request-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 5px; background: #fafbf9; color: var(--ink-secondary); font-size: 10px; }
+.access-request-actions { display: inline-flex; flex: 0 0 auto; gap: 5px; }
+.access-request-actions .button { min-height: 27px; padding: 0 8px; font-size: 9px; }
+.access-request-empty { margin: 0; color: var(--muted); font-size: 10px; }
 
 .entry-dialog { width: min(100% - 28px, 410px); max-height: calc(100dvh - 28px); overflow: auto; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); box-shadow: 0 20px 70px rgb(33 43 35 / 18%); }
 .entry-dialog::backdrop { background: rgb(34 42 35 / 36%); backdrop-filter: blur(2px); }
@@ -393,6 +403,7 @@ button:disabled { opacity: .65; cursor: wait; }
 .auth-divider::before, .auth-divider::after { height: 1px; flex: 1; background: #ebede8; content: ""; }
 .auth-form > .button-outline.button-full { margin-top: 11px; }
 .auth-form > .button-outline.button-full .icon { display: none; }
+.guest-login-note { margin: 9px 0 0; color: #9aa097; font-size: 9px; line-height: 1.6; text-align: center; }
 .auth-switch-line { margin: 18px 0 0; color: #858c84; font-size: 10px; text-align: center; }
 .auth-switch-line .text-button { min-height: auto; padding: 0 2px; font-size: 10px; }
 .auth-terms { margin: 17px 0 0; color: #afb3ad; font-size: 9px; text-align: center; line-height: 1.7; }
@@ -495,6 +506,9 @@ button:disabled { opacity: .65; cursor: wait; }
   .household-form, .household-detail { padding: 17px; }
   .household-heading { align-items: flex-start; }
   .household-heading > .button { min-height: 30px; padding: 0 8px; font-size: 9px; }
+  .access-request-row { align-items: flex-start; flex-direction: column; }
+  .access-request-actions { width: 100%; }
+  .access-request-actions .button { flex: 1; }
 }
 
 @media (max-width: 390px) {
