@@ -2,10 +2,109 @@ const query = (selector, parent = document) => parent.querySelector(selector);
 const all = (selector) => [...document.querySelectorAll(selector)];
 const currency = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dayFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', weekday: 'short' });
-const options = { expense: ['餐饮', '交通', '日用', '居家', '购物', '娱乐', '医疗', '学习', '其他'], income: ['工资', '兼职', '奖金', '退款', '其他'] };
-const categoryIcons = { 餐饮: 'coffee', 交通: 'train', 日用: 'bag', 居家: 'home', 购物: 'bag', 娱乐: 'film', 医疗: 'pill', 学习: 'book', 工资: 'wallet', 兼职: 'user', 奖金: 'gift', 退款: 'arrow-left', 其他: 'receipt' };
-const state = { user: null, isGuest: false, profileType: 'student', household: null, memberView: null, ledgerScope: 'personal', categories: options, demo: false, month: currentMonth(), trendMode: 'month', filter: 'all', search: '', records: [], dashboard: null, editing: null, kind: 'expense', recordRequest: 0, overviewRequest: 0 };
+const options = {
+  expense: ['餐饮', '交通', '居家', '教育', '学习', '日用', '购物', '娱乐', '医疗', '其他'],
+  income: ['工资', '生活费', '奖学金', '兼职', '经营收入', '奖金', '退款', '其他'],
+};
+const categoryIcons = {
+  餐饮: 'coffee',
+  交通: 'train',
+  日用: 'bag',
+  居家: 'home',
+  教育: 'book',
+  购物: 'bag',
+  娱乐: 'film',
+  医疗: 'pill',
+  学习: 'book',
+  工资: 'wallet',
+  生活费: 'wallet',
+  奖学金: 'gift',
+  兼职: 'user',
+  经营收入: 'trend',
+  奖金: 'gift',
+  退款: 'arrow-left',
+  其他: 'receipt',
+};
+const state = {
+  user: null,
+  isGuest: false,
+  profileType: 'student',
+  household: null,
+  memberView: null,
+  ledgerScope: 'personal',
+  categories: options,
+  demo: false,
+  month: currentMonth(),
+  trendMode: 'month',
+  filter: 'all',
+  search: '',
+  records: [],
+  dashboard: null,
+  editing: null,
+  kind: 'expense',
+  recordRequest: 0,
+  overviewRequest: 0,
+};
 const profileLabels = { student: '学生账本', employee: '上班族账本', family: '家庭账本' };
+const THEME_STORAGE_KEY = 'fencun_theme';
+const darkMedia = window.matchMedia('(prefers-color-scheme: dark)');
+
+function resolveTheme(preference) {
+  if (preference === 'light' || preference === 'dark') return preference;
+  return darkMedia.matches ? 'dark' : 'light';
+}
+
+function applyTheme(preference) {
+  const root = document.documentElement;
+  if (preference === 'light' || preference === 'dark') {
+    root.dataset.theme = preference;
+  } else {
+    delete root.dataset.theme;
+  }
+  const resolved = resolveTheme(preference);
+  root.dataset.resolvedTheme = resolved;
+  const metaTheme = query('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', resolved === 'dark' ? '#0f1210' : '#f4f4f1');
+  const nextLabel = resolved === 'dark' ? '浅色模式' : '深色模式';
+  all('[data-theme-toggle]').forEach((button) => {
+    button.setAttribute('aria-label', `切换到${nextLabel}`);
+    button.title = `切换到${nextLabel}`;
+    const text = query('.theme-toggle-text', button);
+    if (text) text.textContent = nextLabel;
+  });
+}
+
+function initTheme() {
+  let saved = null;
+  try {
+    saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+  } catch {
+    saved = null;
+  }
+  applyTheme(saved);
+  darkMedia.addEventListener('change', () => {
+    let current = null;
+    try {
+      current = window.localStorage.getItem(THEME_STORAGE_KEY);
+    } catch {
+      current = null;
+    }
+    if (!current) applyTheme(null);
+  });
+}
+
+function toggleTheme() {
+  const current = document.documentElement.dataset.resolvedTheme === 'dark' ? 'dark' : 'light';
+  const next = current === 'dark' ? 'light' : 'dark';
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, next);
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+  applyTheme(next);
+}
+
+initTheme();
 
 function scoped(path) {
   const [base, queryString = ''] = path.split('?');
@@ -60,19 +159,79 @@ function errorMessage(target, message = '') {
   target.hidden = !message;
 }
 
+function confirmAction(message, { title = '确认操作', confirmText = '确定', danger = false } = {}) {
+  const dialog = query('#confirm-dialog');
+  query('#confirm-title').textContent = title;
+  query('#confirm-message').textContent = message;
+  const okButton = query('#confirm-ok');
+  const cancelButton = query('#confirm-cancel');
+  okButton.textContent = confirmText;
+  okButton.className = `button ${danger ? 'button-danger' : 'button-primary'}`;
+
+  return new Promise((resolve) => {
+    const finish = (accepted) => {
+      okButton.removeEventListener('click', onOk);
+      cancelButton.removeEventListener('click', onCancel);
+      dialog.removeEventListener('cancel', onCancel);
+      dialog.removeEventListener('click', onBackdrop);
+      if (dialog.open) dialog.close();
+      resolve(accepted);
+    };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onBackdrop = (event) => {
+      if (event.target === dialog) finish(false);
+    };
+    okButton.addEventListener('click', onOk);
+    cancelButton.addEventListener('click', onCancel);
+    dialog.addEventListener('cancel', onCancel);
+    dialog.addEventListener('click', onBackdrop);
+    dialog.showModal();
+  });
+}
+
+function showChartTooltip(event, text) {
+  const tooltip = query('#chart-tooltip');
+  tooltip.textContent = text;
+  tooltip.hidden = false;
+  const padding = 12;
+  const rect = tooltip.getBoundingClientRect();
+  let x = event.clientX + 12;
+  let y = event.clientY - rect.height - 10;
+  if (x + rect.width + padding > window.innerWidth) x = event.clientX - rect.width - 12;
+  if (y < padding) y = event.clientY + 14;
+  tooltip.style.left = `${Math.max(padding, x)}px`;
+  tooltip.style.top = `${Math.max(padding, y)}px`;
+}
+
+function hideChartTooltip() {
+  const tooltip = query('#chart-tooltip');
+  if (tooltip) tooltip.hidden = true;
+}
+
+function attachChartTooltip(element, text) {
+  element.addEventListener('mouseenter', (event) => showChartTooltip(event, text));
+  element.addEventListener('mousemove', (event) => showChartTooltip(event, text));
+  element.addEventListener('mouseleave', hideChartTooltip);
+}
+
 function setAuthMode(registering) {
   const form = query('#auth-form');
   form.dataset.mode = registering ? 'register' : 'login';
   query('#name-field').hidden = !registering;
   query('#profile-field').hidden = !registering;
-  query('#auth-title').textContent = registering ? '创建你的账本' : '欢迎回来';
-  query('#auth-subtitle').textContent = registering ? '给自己的生活，留一本清楚的账' : '登录你的个人账本';
-  query('#auth-submit').replaceChildren(registering ? '创建账户' : '登录', icon('chevron'));
+  query('#auth-tab-login').classList.toggle('is-active', !registering);
+  query('#auth-tab-login').setAttribute('aria-selected', String(!registering));
+  query('#auth-tab-register').classList.toggle('is-active', registering);
+  query('#auth-tab-register').setAttribute('aria-selected', String(registering));
+  query('#auth-title').textContent = registering ? '注册分寸账本' : '登录分寸账本';
+  query('#auth-subtitle').textContent = registering ? '创建账户后可启用个人与家庭共享账本' : '使用已注册的邮箱与密码进入工作台';
+  query('#auth-submit').replaceChildren(Object.assign(document.createElement('span'), { textContent: registering ? '创建账户' : '登录' }), icon('chevron'));
   query('#auth-switch-label').textContent = registering ? '已经有账号？' : '还没有账号？';
-  query('#auth-switch').textContent = registering ? '返回登录' : '创建账户';
+  query('#auth-switch').textContent = registering ? '返回登录' : '注册新账户';
   const password = query('[name="password"]', form);
   password.autocomplete = registering ? 'new-password' : 'current-password';
-  password.placeholder = registering ? '至少 8 位，含字母和数字' : '输入你的密码';
+  password.placeholder = registering ? '至少 8 位，含字母和数字' : '输入登录密码';
   password.value = '';
   errorMessage(query('#auth-error'));
 }
@@ -115,18 +274,19 @@ async function enterWorkspace(user, household = undefined) {
   query('#records-month').value = state.month;
   const date = new Date();
   const hour = date.getHours();
-  const greeting = hour < 6 ? '夜深了' : hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好';
-  query('#welcome-title').firstChild.textContent = `${greeting}，${user.name} `;
+  const greeting = hour < 6 ? '凌晨好' : hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好';
+  query('#welcome-title').textContent = `${greeting}，${user.name}`;
   query('#account-name').textContent = user.name;
-  query('#account-email').textContent = state.isGuest ? '游客模式 · 当前浏览器体验' : user.email;
+  query('#account-email').textContent = state.isGuest ? '游客会话 · 当前浏览器' : user.email;
   query('#account-profile').textContent = state.isGuest ? '游客模式 · 学生分类' : profileLabels[state.profileType] ?? profileLabels.student;
-  query('#account-avatar').textContent = [...user.name][0];
+  query('#account-avatar').textContent = [...user.name][0] || '账';
   query('#welcome-caption').textContent = state.profileType === 'student'
-    ? '记录生活费、奖学金与校园日常，慢慢找到自己的节奏。'
+    ? '当前默认使用学生分类模板，按月统计收支明细。'
     : state.profileType === 'employee'
-      ? '把工资、通勤和日常账单安排得清清楚楚。'
-      : '看见每位家人的付出，也看见家庭收支全貌。';
+      ? '当前默认使用上班族分类模板，按月统计收支明细。'
+      : '当前默认使用家庭分类模板，可与家庭成员共享记账。';
   query('#household-nav-link').hidden = state.isGuest;
+  query('#mobile-household-tab').hidden = state.isGuest;
   query('#household-ledger-tab').hidden = state.isGuest || !state.household;
   query('#member-ledger-tab').hidden = true;
   all('.ledger-tab').forEach((button) => {
@@ -134,8 +294,8 @@ async function enterWorkspace(user, household = undefined) {
     button.classList.toggle('is-active', selected);
     button.setAttribute('aria-pressed', String(selected));
   });
-  query('#welcome-date').textContent = `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日 · 把今天过好`;
-  query('#today-label').textContent = date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+  query('#welcome-date').textContent = `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+  query('#today-label').textContent = date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
   syncLedgerUi();
   try {
     state.categories = await api(scoped('/api/categories'));
@@ -150,13 +310,14 @@ function clearWorkspaceData() {
   state.records = [];
   state.overviewRequest += 1;
   state.recordRequest += 1;
+  hideChartTooltip();
   query('#stat-expenses').textContent = '—';
   query('#stat-income').textContent = '—';
   query('#stat-balance').textContent = '—';
   query('#stat-balance').classList.remove('amount-expense', 'amount-income');
   query('#stat-expense-count').textContent = '0 笔记录';
   query('#chart-month-total').textContent = '';
-  query('#budget-spent-small').textContent = '¥0';
+  query('#budget-spent-small').textContent = '¥0.00';
   query('#budget-progress-small').style.width = '0%';
   query('#budget-caption-small').textContent = '记录收入后显示收支比例';
   query('#nav-count').textContent = '0';
@@ -177,12 +338,17 @@ function clearWorkspaceData() {
   query('#overview-view').hidden = false;
   query('#analysis-view').hidden = true;
   query('#transactions-view').hidden = true;
+  query('#household-view').hidden = true;
   query('#breadcrumb-current').textContent = '总览';
   query('#member-ledger-tab').hidden = true;
   query('#quick-add').hidden = false;
   query('#import-button').hidden = false;
   query('[data-empty-add]').hidden = false;
-  all('.nav-link').forEach((button) => button.classList.toggle('is-active', button.dataset.view === 'overview'));
+  all('[data-view]').forEach((button) => {
+    if (button.classList.contains('nav-link') || button.classList.contains('mobile-tab')) {
+      button.classList.toggle('is-active', button.dataset.view === 'overview');
+    }
+  });
 }
 
 function syncLedgerUi() {
@@ -249,44 +415,56 @@ function renderTrend(dashboard) {
     : dashboard.trend;
   query('#trend-period-caption').textContent = isDaily ? '所选月份每日收支' : '最近六个月的收支变化';
   query('#chart-month-total').textContent = isDaily ? dashboard.month : '近 6 个月';
+  hideChartTooltip();
   root.replaceChildren();
   if (!points.length) {
     const empty = document.createElement('p');
     empty.className = 'chart-empty';
-    empty.textContent = '添加一笔记录，开始看见你的收支走势。';
+    empty.textContent = '添加一笔记录即可查看收支走势';
     root.append(empty);
     return;
   }
-  const svg = svgElement('svg', { class: 'trend-svg', viewBox: '0 0 640 162', role: 'img', 'aria-label': isDaily ? `${dashboard.month}每日收入和支出趋势图` : '最近六个月的收入和支出趋势图' });
+  const svg = svgElement('svg', {
+    class: 'trend-svg',
+    viewBox: '0 0 640 172',
+    role: 'img',
+    'aria-label': isDaily ? `${dashboard.month}每日收入和支出趋势图` : '最近六个月的收入和支出趋势图',
+  });
   const maximum = Math.max(1, ...points.flatMap((item) => [item.expenses, item.income])) * 1.12;
-  const left = 44;
-  const right = 628;
-  const top = 12;
-  const bottom = 114;
+  const left = 46;
+  const right = 626;
+  const top = 14;
+  const bottom = 132;
   for (let index = 0; index < 4; index += 1) {
     const y = top + (bottom - top) * index / 3;
     svg.append(svgElement('line', { x1: left, y1: y, x2: right, y2: y, class: 'trend-grid-line' }));
-    const label = svgElement('text', { x: left - 7, y: y + 3, 'text-anchor': 'end', class: 'trend-axis-label' });
+    const label = svgElement('text', { x: left - 8, y: y + 4, 'text-anchor': 'end', class: 'trend-axis-label' });
     label.textContent = shortMoney(maximum * (1 - index / 3));
     svg.append(label);
   }
   const x = (index) => points.length === 1 ? (left + right) / 2 : left + index * (right - left) / (points.length - 1);
   const y = (amount) => bottom - Number(amount) / maximum * (bottom - top);
   for (const [key, kind] of [['expenses', 'expense'], ['income', 'income']]) {
-    const coordinates = points.map((item, index) => `${x(index)},${y(item[key])}`).join(' ');
-    svg.append(svgElement('polyline', { points: coordinates, class: `trend-line-${kind}` }));
+    const coords = points.map((item, index) => `${x(index)},${y(item[key])}`);
+    if (points.length > 1) {
+      const areaCoords = `${x(0)},${bottom} ${coords.join(' ')} ${x(points.length - 1)},${bottom}`;
+      svg.append(svgElement('polygon', { points: areaCoords, class: `trend-area-${kind}` }));
+    }
+    svg.append(svgElement('polyline', { points: coords.join(' '), class: `trend-line-${kind}` }));
     points.forEach((item, index) => {
-      const point = svgElement('circle', { cx: x(index), cy: y(item[key]), r: 3.2, class: `trend-point-${kind}` });
+      const point = svgElement('circle', { cx: x(index), cy: y(item[key]), r: 3.4, class: `trend-point-${kind}` });
+      const text = `${item.label} ${key === 'expenses' ? '支出' : '收入'} ${money(item[key])}`;
       const title = svgElement('title');
-      title.textContent = `${item.label} ${key === 'expenses' ? '支出' : '收入'} ${money(item[key])}`;
+      title.textContent = text;
       point.append(title);
+      attachChartTooltip(point, text);
       svg.append(point);
     });
   }
   const labelInterval = isDaily && points.length > 12 ? 5 : 1;
   points.forEach((item, index) => {
     if (index % labelInterval !== 0 && index !== points.length - 1) return;
-    const label = svgElement('text', { x: x(index), y: 143, 'text-anchor': 'middle', class: 'trend-axis-label' });
+    const label = svgElement('text', { x: x(index), y: 158, 'text-anchor': 'middle', class: 'trend-axis-label' });
     label.textContent = item.label;
     svg.append(label);
   });
@@ -296,11 +474,11 @@ function renderTrend(dashboard) {
 function renderCategories(items, total) {
   const root = query('#category-list');
   root.replaceChildren();
-  query('#category-caption').textContent = items.length ? `本月主要分类 · ${items.length} 项` : '本月主要支出分类';
+  query('#category-caption').textContent = items.length ? `本月主要支出 · 共 ${items.length} 项` : '本月主要支出分类';
   if (!items.length) {
     const empty = document.createElement('p');
     empty.className = 'chart-empty';
-    empty.textContent = '还没有支出。新的一天，慢慢记起。';
+    empty.textContent = '本月暂无支出记录';
     root.append(empty);
     return;
   }
@@ -333,7 +511,7 @@ function renderCategories(items, total) {
     details.append(heading, track);
     const share = document.createElement('span');
     share.className = 'category-share';
-    share.textContent = index === 0 ? '主要' : `${percent.toFixed(0)}%`;
+    share.textContent = index === 0 && percent >= 1 ? `${percent.toFixed(0)}%` : `${percent.toFixed(0)}%`;
     row.append(symbol, details, share);
     root.append(row);
   }
@@ -358,7 +536,7 @@ function renderAnalytics(dashboard) {
   if (previousSummary.expenses > 0) {
     const percentage = Math.abs(expenseDelta / previousSummary.expenses * 100);
     changeValue.textContent = expenseDelta === 0 ? '持平' : `${expenseDelta < 0 ? '−' : '+'}${percentage.toFixed(1)}%`;
-    query('#analysis-change-note').textContent = `${expenseDelta < 0 ? '少花' : expenseDelta > 0 ? '多花' : '与上月相同'} ${money(Math.abs(expenseDelta))}`;
+    query('#analysis-change-note').textContent = `${expenseDelta < 0 ? '比上月减少' : expenseDelta > 0 ? '比上月增加' : '与上月持平'} ${money(Math.abs(expenseDelta))}`;
   } else if (summary.expenses > 0) {
     changeValue.textContent = '新基准';
     query('#analysis-change-note').textContent = '上月无支出记录，暂不计算环比';
@@ -394,51 +572,54 @@ function renderAnalytics(dashboard) {
 
 function renderDailyAnalysis(days) {
   const root = query('#daily-analysis-chart');
+  hideChartTooltip();
   root.replaceChildren();
   if (!days.some((item) => item.expenses > 0)) {
     const empty = document.createElement('p');
     empty.className = 'chart-empty';
-    empty.textContent = '这个月还没有支出记录。';
+    empty.textContent = '这个月还没有支出记录';
     root.append(empty);
     return;
   }
 
-  const svg = svgElement('svg', { class: 'daily-analysis-svg', viewBox: '0 0 720 208', role: 'img', 'aria-label': '本月逐日支出柱状图' });
+  const svg = svgElement('svg', { class: 'daily-analysis-svg', viewBox: '0 0 720 212', role: 'img', 'aria-label': '本月逐日支出柱状图' });
   const maximum = Math.max(1, ...days.map((item) => item.expenses));
-  const left = 46;
+  const left = 48;
   const right = 708;
-  const top = 15;
-  const bottom = 164;
+  const top = 16;
+  const bottom = 172;
   const step = (right - left) / days.length;
-  const barWidth = Math.min(14, step * 0.58);
+  const barWidth = Math.min(15, step * 0.62);
 
   for (let index = 0; index < 4; index += 1) {
     const y = top + (bottom - top) * index / 3;
     svg.append(svgElement('line', { x1: left, y1: y, x2: right, y2: y, class: 'trend-grid-line' }));
-    const label = svgElement('text', { x: left - 8, y: y + 3, 'text-anchor': 'end', class: 'trend-axis-label' });
+    const label = svgElement('text', { x: left - 8, y: y + 4, 'text-anchor': 'end', class: 'trend-axis-label' });
     label.textContent = shortMoney(maximum * (1 - index / 3));
     svg.append(label);
   }
 
   days.forEach((item, index) => {
     const center = left + step * (index + 0.5);
-    const height = item.expenses ? Math.max(2, item.expenses / maximum * (bottom - top)) : 0;
+    const height = item.expenses ? Math.max(3, item.expenses / maximum * (bottom - top)) : 0;
     if (height > 0) {
       const bar = svgElement('rect', {
         x: center - barWidth / 2,
         y: bottom - height,
         width: barWidth,
         height,
-        rx: 2,
+        rx: 2.5,
         class: 'daily-analysis-bar',
       });
+      const text = `${item.date} 支出 ${money(item.expenses)} · ${item.count} 笔`;
       const title = svgElement('title');
-      title.textContent = `${item.date} 支出 ${money(item.expenses)} · ${item.count} 笔流水`;
+      title.textContent = text;
       bar.append(title);
+      attachChartTooltip(bar, text);
       svg.append(bar);
     }
     if (index % 5 === 0 || index === days.length - 1) {
-      const label = svgElement('text', { x: center, y: 188, 'text-anchor': 'middle', class: 'trend-axis-label' });
+      const label = svgElement('text', { x: center, y: 196, 'text-anchor': 'middle', class: 'trend-axis-label' });
       label.textContent = String(item.day);
       svg.append(label);
     }
@@ -498,7 +679,7 @@ function renderAnalyticsCategories(items, total) {
   if (!items.length) {
     const empty = document.createElement('p');
     empty.className = 'chart-empty';
-    empty.textContent = '这个月还没有支出分类。';
+    empty.textContent = '这个月还没有支出分类';
     root.append(empty);
     return;
   }
@@ -534,7 +715,7 @@ function renderLargestExpense(item) {
   if (!item) {
     const empty = document.createElement('p');
     empty.className = 'chart-empty';
-    empty.textContent = '这个月还没有支出记录。';
+    empty.textContent = '这个月还没有支出记录';
     root.append(empty);
     return;
   }
@@ -576,23 +757,19 @@ function transactionRow(item, recent = false) {
   category.textContent = item.category;
   const kind = document.createElement('span');
   kind.className = 'transaction-detail';
-  kind.textContent = item.kind === 'expense' ? '支出' : '收入';
+  kind.textContent = item.project || (item.kind === 'expense' ? '支出' : '收入');
   main.append(category, kind);
   const description = document.createElement('span');
   description.className = 'transaction-sub';
-  const note = document.createElement('span');
-  note.className = 'transaction-note';
-  note.textContent = item.project || '未填写项目';
-  const date = document.createElement('span');
-  date.className = 'transaction-date';
-  date.textContent = formatDate(item.occurredOn);
-  description.append(note);
   if (item.content) {
     const content = document.createElement('span');
     content.className = 'transaction-note';
-    content.textContent = `内容：${item.content}`;
+    content.textContent = item.content;
     description.append(content);
   }
+  const date = document.createElement('span');
+  date.className = 'transaction-date';
+  date.textContent = formatDate(item.occurredOn);
   description.append(date);
   const amount = document.createElement('span');
   amount.className = `transaction-amount ${item.kind === 'income' ? 'amount-income' : 'amount-expense'}`;
@@ -607,9 +784,9 @@ function actionButton(action, item) {
   button.type = 'button';
   button.dataset.action = action;
   button.dataset.id = item.id;
-  button.title = action === 'edit' ? '修改记录' : '删除记录';
-  button.setAttribute('aria-label', `${action === 'edit' ? '修改' : '删除'} ${item.category} 记录`);
-  button.append(icon(action === 'edit' ? 'receipt' : 'trash'));
+  button.title = action === 'edit' ? '编辑记录' : '删除记录';
+  button.setAttribute('aria-label', `${action === 'edit' ? '编辑' : '删除'} ${item.category} 记录`);
+  button.append(icon(action === 'edit' ? 'edit' : 'trash'));
   return button;
 }
 
@@ -619,7 +796,7 @@ function renderRecent(items) {
   if (!items.length) {
     const empty = document.createElement('p');
     empty.className = 'chart-empty';
-    empty.textContent = '还没有当月记录，记下第一笔生活吧。';
+    empty.textContent = '当月还没有记录';
     root.append(empty);
   } else {
     items.slice(0, 5).forEach((item) => root.append(transactionRow(item, true)));
@@ -659,13 +836,14 @@ async function loadRecords() {
     projectCell.append(description);
     if (item.content) {
       const contentText = document.createElement('small');
-      contentText.textContent = `内容：${item.content}`;
+      contentText.textContent = item.content;
       projectCell.append(document.createElement('br'), contentText);
     }
     if (state.ledgerScope === 'household' && item.createdBy) {
       const attribution = document.createElement('small');
-      attribution.textContent = `记录人：${item.createdBy}`;
-      projectCell.append(document.createElement('br'), attribution);
+      attribution.textContent = `${item.content ? ' · ' : ''}记录人：${item.createdBy}`;
+      if (!item.content) projectCell.append(document.createElement('br'));
+      projectCell.append(attribution);
     }
     projectCell.title = [item.project, item.content].filter(Boolean).join(' · ');
     const date = document.createElement('td');
@@ -701,6 +879,7 @@ async function loadRecords() {
   }
   query('.records-table').hidden = !state.records.length;
   query('#records-empty').hidden = Boolean(state.records.length);
+  return result;
 }
 
 function fillEntryCategories(kind, selected = '') {
@@ -714,7 +893,7 @@ function fillEntryCategories(kind, selected = '') {
     option.textContent = value;
     select.append(option);
   });
-  if (options[kind].includes(selected)) select.value = selected;
+  if (selected && categories.includes(selected)) select.value = selected;
 }
 
 function setEntryKind(kind, selected = '') {
@@ -728,8 +907,8 @@ function openEntry(item = null) {
   const form = query('#entry-form');
   form.reset();
   setEntryKind(item?.kind ?? 'expense', item?.category ?? '');
-  query('#entry-title').textContent = item ? '修改这笔记录' : '记下这一笔';
-  query('#entry-submit').lastChild.textContent = item ? '保存修改' : '保存记录';
+  query('#entry-title').textContent = item ? '编辑记录' : '记一笔';
+  query('span', query('#entry-submit')).textContent = item ? '保存修改' : '保存记录';
   query('[name="amount"]').value = item ? (item.amount / 100).toFixed(2) : '';
   query('[name="category"]').value = item?.category ?? state.categories[state.kind][0];
   query('[name="occurredOn"]').value = item?.occurredOn ?? today();
@@ -760,7 +939,7 @@ async function saveEntry(event) {
       body: JSON.stringify(payload),
     });
     query('#entry-dialog').close();
-    toast(editing ? '记录已经更新。' : state.kind === 'expense' ? '支出已记下，辛苦啦。' : '收入已记录，做得不错。');
+    toast(editing ? '记录已更新。' : '记录已保存。');
     await refreshOverview();
   } catch (error) {
     errorMessage(query('#entry-error'), error.message);
@@ -782,7 +961,7 @@ async function exportCsv() {
     link.download = `分寸账本-${today()}.csv`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast('账本已导出，记得妥善保管。');
+    toast('CSV 文件已导出。');
   } catch (error) {
     toast(error.message, 'error');
   }
@@ -796,7 +975,7 @@ async function importCsv(file) {
       headers: { 'Content-Type': 'text/csv; charset=utf-8' },
       body: await file.text(),
     });
-    toast(`成功导入 ${result.imported} 笔记录。`);
+    toast(`成功导入 ${result.imported} 条记录。`);
     await refreshOverview();
   } catch (error) {
     toast(error.message, 'error');
@@ -832,10 +1011,15 @@ async function switchView(view) {
     household: { element: query('#household-view'), label: '家庭组' },
   };
   if (!views[view]) return;
-  if (view === 'household' && state.isGuest) return toast('游客模式请登录后使用家庭组。', 'error');
+  if (view === 'household' && state.isGuest) return toast('游客模式请注册登录后使用家庭组。', 'error');
+  hideChartTooltip();
   Object.entries(views).forEach(([key, item]) => { item.element.hidden = key !== view; });
   query('#breadcrumb-current').textContent = views[view].label;
-  all('.nav-link').forEach((button) => button.classList.toggle('is-active', button.dataset.view === view));
+  all('[data-view]').forEach((button) => {
+    if (button.classList.contains('nav-link') || button.classList.contains('mobile-tab')) {
+      button.classList.toggle('is-active', button.dataset.view === view);
+    }
+  });
   if (view === 'transactions') await refreshRecords();
   if (view === 'analysis' && !state.dashboard) await refreshOverview();
   if (view === 'household') {
@@ -898,7 +1082,7 @@ async function refreshHousehold() {
     const item = document.createElement('li');
     const avatar = document.createElement('span');
     avatar.className = 'avatar';
-    avatar.textContent = [...member.name][0];
+    avatar.textContent = [...member.name][0] || '成';
     const details = document.createElement('span');
     details.className = 'household-member-info';
     const name = document.createElement('strong');
@@ -941,7 +1125,7 @@ async function refreshHousehold() {
       remove.className = 'icon-button member-remove';
       remove.type = 'button';
       remove.dataset.userId = member.id;
-      remove.title = `移除${member.name}`;
+      remove.title = `移除 ${member.name}`;
       remove.setAttribute('aria-label', `移除家庭成员 ${member.name}`);
       remove.append(icon('trash'));
       actions.append(remove);
@@ -957,14 +1141,14 @@ async function refreshHousehold() {
   if (!pendingRequests.length) {
     const empty = document.createElement('p');
     empty.className = 'access-request-empty';
-    empty.textContent = '暂无待处理的访问请求。成员卡片上的“请求访问”会向对方发送申请。';
+    empty.textContent = '暂无待处理的访问申请。点击成员右侧的“请求访问”可发起申请。';
     incomingRoot.append(empty);
   } else {
     pendingRequests.forEach((request) => {
       const row = document.createElement('div');
       row.className = 'access-request-row';
       const text = document.createElement('span');
-      text.textContent = `${request.requesterName} 请求查看你的个人账本`;
+      text.textContent = `${request.requesterName} 申请查看你的个人账本`;
       const buttons = document.createElement('span');
       buttons.className = 'access-request-actions';
       for (const action of ['approve', 'reject']) {
@@ -1006,7 +1190,21 @@ async function submitHouseholdForm(event, endpoint) {
   }
 }
 
+async function handleLogout() {
+  try {
+    await api('/api/auth/logout', { method: 'POST' });
+    showAuth();
+    toast('已退出登录。');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
 function bindEvents() {
+  all('[data-theme-toggle]').forEach((button) => button.addEventListener('click', toggleTheme));
+  all('[data-auth-mode]').forEach((button) => {
+    button.addEventListener('click', () => setAuthMode(button.dataset.authMode === 'register'));
+  });
   query('#auth-switch').addEventListener('click', () => setAuthMode(query('#auth-form').dataset.mode !== 'register'));
   query('#auth-form').addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -1048,7 +1246,7 @@ function bindEvents() {
     try {
       const result = await api('/api/auth/guest', { method: 'POST' });
       await enterWorkspace(result.user, null);
-      toast('已进入游客模式，主要功能均可体验。');
+      toast('已进入游客模式。');
     } catch (error) {
       errorMessage(query('#auth-error'), error.message);
     } finally {
@@ -1056,15 +1254,8 @@ function bindEvents() {
     }
   });
 
-  query('#logout-button').addEventListener('click', async () => {
-    try {
-      await api('/api/auth/logout', { method: 'POST' });
-      showAuth();
-      toast('已安全退出登录。');
-    } catch (error) {
-      toast(error.message, 'error');
-    }
-  });
+  query('#logout-button').addEventListener('click', handleLogout);
+  query('#mobile-logout-button').addEventListener('click', handleLogout);
 
   all('.ledger-tab').forEach((button) => button.addEventListener('click', () => switchLedgerScope(button.dataset.scope)));
   query('#household-create-form').addEventListener('submit', (event) => submitHouseholdForm(event, '/api/household'));
@@ -1081,12 +1272,16 @@ function bindEvents() {
     }
   });
   query('#household-refresh-invite').addEventListener('click', async () => {
-    if (!window.confirm('更换后，当前邀请码会立即失效。确定继续吗？')) return;
+    const ok = await confirmAction('更换后，原邀请码将立即失效，未加入的成员需使用新邀请码。', {
+      title: '更换家庭邀请码',
+      confirmText: '确认更换',
+    });
+    if (!ok) return;
     try {
       const result = await api('/api/household/invite-code', { method: 'POST' });
       state.household = result.household;
       await refreshHousehold();
-      toast('邀请码已更换。');
+      toast('邀请码已更新。');
     } catch (error) {
       toast(error.message, 'error');
     }
@@ -1105,7 +1300,7 @@ function bindEvents() {
         });
         state.household = result.household;
         await refreshHousehold();
-        toast(`已向 ${member.name} 发送访问请求。`);
+        toast(`已向 ${member.name} 发送访问申请。`);
       } catch (error) {
         toast(error.message, 'error');
       }
@@ -1118,7 +1313,12 @@ function bindEvents() {
       toast(`已切换到 ${member.name} 的只读账本。`);
       return;
     }
-    if (!window.confirm(`确定将 ${member.name} 移出家庭组吗？其记录仍保留在家庭账本中。`)) return;
+    const ok = await confirmAction(`确定将「${member.name}」移出家庭组吗？对方已记录的家庭流水仍会保留。`, {
+      title: '移除家庭成员',
+      confirmText: '确认移除',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const result = await api(`/api/household/members/${encodeURIComponent(member.id)}`, { method: 'DELETE' });
       state.household = result.household;
@@ -1140,7 +1340,7 @@ function bindEvents() {
       });
       state.household = result.household;
       await refreshHousehold();
-      toast(button.dataset.action === 'approve' ? '已同意访问请求。' : '已拒绝访问请求。');
+      toast(button.dataset.action === 'approve' ? '已同意访问申请。' : '已拒绝访问申请。');
     } catch (error) {
       toast(error.message, 'error');
     } finally {
@@ -1148,7 +1348,12 @@ function bindEvents() {
     }
   });
   query('#household-leave').addEventListener('click', async () => {
-    if (!window.confirm(`确定退出“${state.household.name}”吗？家庭账本记录会保留给其他成员。`)) return;
+    const ok = await confirmAction(`确定退出「${state.household.name}」吗？退出后将无法查看家庭共享账本。`, {
+      title: '退出家庭组',
+      confirmText: '确认退出',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api('/api/household/leave', { method: 'DELETE' });
       if (state.ledgerScope !== 'personal') await switchLedgerScope('personal');
@@ -1199,7 +1404,12 @@ function bindEvents() {
     const item = state.records.find((record) => String(record.id) === button.dataset.id);
     if (!item) return toast('这条记录已更新，请刷新后重试。', 'error');
     if (button.dataset.action === 'edit') return openEntry(item);
-    if (!window.confirm(`确定删除 ${item.category} · ${money(item.amount)} 这笔记录吗？此操作无法撤销。`)) return;
+    const ok = await confirmAction(`删除「${item.category} · ${money(item.amount)}」这笔记录后将无法恢复。`, {
+      title: '删除记录',
+      confirmText: '确认删除',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api(scoped(`/api/transactions/${item.id}`), { method: 'DELETE' });
       toast('记录已删除。');

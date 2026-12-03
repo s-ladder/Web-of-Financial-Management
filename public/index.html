@@ -3,16 +3,17 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f6f7f5">
-    <meta name="description" content="分寸是一份安静、清晰、属于自己的个人记账本。">
-    <title>分寸 · 把日子过明白</title>
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#f4f4f1">
+    <meta name="description" content="分寸账本：简洁清晰的个人与家庭日常收支管理工具。">
+    <title>分寸 · 个人与家庭账本</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/styles.css">
     <script src="/app.js" type="module"></script>
   </head>
   <body>
     <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></symbol>
       <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M5 3.5h14v17l-3-2-4 2-4-2-3 2z"/><path d="M9 8h6m-6 4h6"/></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
       <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3.5v11m-4-4 4 4 4-4"/><path d="M4.5 16.5v4h15v-4"/></symbol>
@@ -22,14 +23,12 @@
       <symbol id="i-wallet" viewBox="0 0 24 24"><rect x="3.5" y="6" width="17" height="14" rx="2.2"/><path d="M3.5 9.5h17m-5 5h2m-12-11h11"/></symbol>
       <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="15" rx="2"/><path d="M7.5 3v5m9-5v5m-13 1.5h17M8 13h2m4 0h2m-8 3.5h2m4 0h2"/></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
-      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
       <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
       <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14m-6-6 6 6 6-6"/></symbol>
       <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6M9 12h12"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
       <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.8-2L20 12M4 12l2.6 5a7 7 0 0 0 11.8-2"/></symbol>
       <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
-      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
       <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16m-14 0 .9 13h10.2L18 7M9 7V4h6v3m-5 4v5m4-5v5"/></symbol>
       <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14 5 5 5M4 20l4.5-1 11-11a2.1 2.1 0 0 0-3-3l-11 11z"/><path d="M13 20h7"/></symbol>
       <symbol id="i-coffee" viewBox="0 0 24 24"><path d="M5 8h12v7a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM17 10h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M8 3v2m5-2v2"/></symbol>
@@ -40,140 +39,694 @@
       <symbol id="i-film" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="m10 9 5 3-5 3z"/></symbol>
       <symbol id="i-pill" viewBox="0 0 24 24"><path d="M9.5 4a5.5 5.5 0 0 1 7.8 7.8l-5.5 5.5A5.5 5.5 0 1 1 4 9.5z"/><path d="m8 16 8-8"/></symbol>
       <symbol id="i-gift" viewBox="0 0 24 24"><path d="M4 11h16v10H4zM3 7h18v4H3zM12 7v14"/><path d="M12 7H8a2.5 2.5 0 1 1 2.5-2.5V7Zm0 0h4a2.5 2.5 0 1 0-2.5-2.5V7Z"/></symbol>
-      <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="2"/></symbol>
-      <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="m12 3 1.9 5.7L20 11l-6.1 2.3L12 19l-2.1-5.7L4 11l5.9-2.3L12 3Z"/><path d="m19 14 1.2 2.4L22.5 17 20.2 18l-1.2 2.5-1-2.5-2.5-1 2.5-.6L19 14Z"/></symbol>
       <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
       <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 19.5h16"/><rect x="5" y="11" width="3.5" height="7" rx="1"/><rect x="10.25" y="6.5" width="3.5" height="11.5" rx="1"/><rect x="15.5" y="9" width="3.5" height="9" rx="1"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.2 14.5A8.5 8.5 0 0 1 9.5 3.8a8.5 8.5 0 1 0 10.7 10.7Z"/></symbol>
+      <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></symbol>
     </svg>
 
     <main id="app" class="app-shell">
       <section id="auth-screen" class="auth-screen" hidden aria-label="登录或注册">
-        <div class="auth-brand"><span class="brand-mark" aria-hidden="true">寸</span><span class="brand-name">分寸</span></div>
-        <div class="auth-layout">
-          <div class="auth-story">
-            <span class="eyebrow">YOUR DAYS, IN BALANCE</span>
-            <h1>认真生活，<br>也认真记录。</h1>
-            <p>不是每一笔都要被计算，<br>只是让每一天过得更有数。</p>
-            <figure class="auth-story-media"><img src="/images/welcome-landscape.jpg" alt="雨后云雾环绕青山与草地" fetchpriority="high"><figcaption>把日子过好，也留意窗外的风景 <span>PHOTO · UNSPLASH</span></figcaption></figure>
-            <span class="auth-story-annotation"><svg class="icon"><use href="#i-sparkle"/></svg> 一点点记下，慢慢看见生活的轮廓</span>
+        <header class="auth-header">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">寸</span>
+            <span class="brand-name">分寸账本</span>
           </div>
-          <form id="auth-form" class="auth-form">
-            <div class="auth-form-heading"><span class="eyebrow">WELCOME TO FENCUN</span><h2 id="auth-title">欢迎回来</h2><p id="auth-subtitle">登录你的个人账本</p></div>
-            <label id="name-field" class="field" hidden><span>怎么称呼你</span><input name="name" autocomplete="nickname" placeholder="你的昵称" minlength="2" maxlength="32"></label>
-            <label id="profile-field" class="field" hidden><span>选择记账身份</span><select name="profileType"><option value="student">学生 · 生活费、奖学金与校园开支</option><option value="employee">上班族 · 工资、通勤与日常账单</option><option value="family">家庭 · 家庭收入与共同开支</option></select></label>
-            <label class="field"><span>邮箱</span><input name="email" type="email" autocomplete="email" placeholder="name@example.com" required maxlength="254"></label>
-            <label class="field"><span>密码</span><input name="password" type="password" autocomplete="current-password" placeholder="至少 8 位，含字母和数字" required minlength="8" maxlength="72"></label>
+          <button class="theme-toggle" type="button" data-theme-toggle aria-label="切换深色模式">
+            <svg class="icon theme-icon-sun"><use href="#i-sun"/></svg>
+            <svg class="icon theme-icon-moon"><use href="#i-moon"/></svg>
+            <span class="theme-toggle-text">深色模式</span>
+          </button>
+        </header>
+
+        <div class="auth-layout">
+          <div class="auth-overview">
+            <div class="auth-intro">
+              <h1>清晰记录每一笔收支，<br>个人与家庭账目各自独立。</h1>
+              <p>支持学生、上班族与家庭三套分类模板，提供月度趋势、逐日支出统计、CSV 导入导出与家庭成员只读授权查看。</p>
+            </div>
+
+            <div class="ledger-specimen" aria-hidden="true">
+              <div class="specimen-top">
+                <div class="specimen-scope">
+                  <span class="specimen-pill is-active">个人账本</span>
+                  <span class="specimen-pill">家庭账本</span>
+                </div>
+                <span class="specimen-period">本月概览</span>
+              </div>
+              <div class="specimen-metrics">
+                <div class="specimen-metric">
+                  <span>本月支出</span>
+                  <strong>¥2,486.50</strong>
+                </div>
+                <div class="specimen-metric">
+                  <span>本月收入</span>
+                  <strong class="is-income">¥6,800.00</strong>
+                </div>
+                <div class="specimen-metric">
+                  <span>当月结余</span>
+                  <strong>¥4,313.50</strong>
+                </div>
+              </div>
+              <div class="specimen-bars">
+                <div class="specimen-bar-row">
+                  <span>餐饮</span>
+                  <div class="specimen-track"><i class="specimen-fill w-54"></i></div>
+                  <span>54%</span>
+                </div>
+                <div class="specimen-bar-row">
+                  <span>交通</span>
+                  <div class="specimen-track"><i class="specimen-fill w-24"></i></div>
+                  <span>24%</span>
+                </div>
+                <div class="specimen-bar-row">
+                  <span>学习</span>
+                  <div class="specimen-track"><i class="specimen-fill w-22"></i></div>
+                  <span>22%</span>
+                </div>
+              </div>
+              <ul class="specimen-entries">
+                <li>
+                  <span class="specimen-entry-cat">餐饮</span>
+                  <span class="specimen-entry-title">午饭外卖 · 土豆牛肉盖浇饭</span>
+                  <span class="specimen-entry-meta">12:30 · 学校</span>
+                  <strong class="specimen-entry-amount is-expense">−¥26.50</strong>
+                </li>
+                <li>
+                  <span class="specimen-entry-cat">兼职</span>
+                  <span class="specimen-entry-title">设计稿结算</span>
+                  <span class="specimen-entry-meta">18:20</span>
+                  <strong class="specimen-entry-amount is-income">+¥500.00</strong>
+                </li>
+              </ul>
+            </div>
+
+            <ul class="auth-capabilities">
+              <li><span>收支结构</span>精确到分保存，项目与内容分开记录</li>
+              <li><span>家庭协作</span>邀请码建组，成员个人账本申请后只读共享</li>
+              <li><span>数据可迁移</span>标准 UTF-8 CSV 导入、导出与模板下载</li>
+            </ul>
+          </div>
+
+          <form id="auth-form" class="auth-card">
+            <div class="auth-mode-tabs" role="tablist" aria-label="登录或注册">
+              <button id="auth-tab-login" class="auth-mode-tab is-active" type="button" role="tab" aria-selected="true" data-auth-mode="login">登录</button>
+              <button id="auth-tab-register" class="auth-mode-tab" type="button" role="tab" aria-selected="false" data-auth-mode="register">注册新账户</button>
+            </div>
+
+            <div class="auth-card-heading">
+              <h2 id="auth-title">登录分寸账本</h2>
+              <p id="auth-subtitle">使用已注册的邮箱与密码进入工作台</p>
+            </div>
+
+            <label id="name-field" class="field" hidden>
+              <span>昵称</span>
+              <input name="name" autocomplete="nickname" placeholder="2 到 32 个字符" minlength="2" maxlength="32">
+            </label>
+            <label id="profile-field" class="field" hidden>
+              <span>默认记账模板</span>
+              <select name="profileType">
+                <option value="student">学生 · 生活费、奖学金与校园开支</option>
+                <option value="employee">上班族 · 工资、通勤与日常账单</option>
+                <option value="family">家庭 · 家庭收入与共同开支</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>邮箱</span>
+              <input name="email" type="email" autocomplete="email" placeholder="name@example.com" required maxlength="254">
+            </label>
+            <label class="field">
+              <span>密码</span>
+              <input name="password" type="password" autocomplete="current-password" placeholder="至少 8 位，含字母和数字" required minlength="8" maxlength="72">
+            </label>
+
             <p id="auth-error" class="form-error" role="alert" hidden></p>
-            <button id="auth-submit" class="button button-primary button-full" type="submit">登录 <svg class="icon"><use href="#i-chevron"/></svg></button>
-            <div id="demo-divider" class="auth-divider" hidden><span>或者</span></div>
-            <button id="demo-login" class="button button-outline button-full" type="button" hidden>试用演示账本</button>
-             <div class="auth-divider"><span>无需注册</span></div>
-             <button id="guest-login" class="button button-outline button-full" type="button">进入游客模式</button>
-             <p class="guest-login-note">可体验记账、分析、导入导出；家庭组功能登录后开放。</p>
-            <p class="auth-switch-line"><span id="auth-switch-label">还没有账号？</span> <button id="auth-switch" class="text-button" type="button">创建账户</button></p>
-            <p class="auth-terms">注册即表示你了解，账号与账本数据由服务端安全保存。</p>
+
+            <button id="auth-submit" class="button button-primary button-full" type="submit">
+              <span>登录</span>
+              <svg class="icon"><use href="#i-chevron"/></svg>
+            </button>
+
+            <div id="demo-divider" class="auth-divider" hidden><span>快速体验</span></div>
+            <button id="demo-login" class="button button-outline button-full" type="button" hidden>试用本地演示账本</button>
+
+            <div class="auth-divider"><span>免注册体验</span></div>
+            <button id="guest-login" class="button button-outline button-full" type="button">以游客身份进入</button>
+            <p class="guest-login-note">游客模式支持个人记账、统计图表与 CSV 导入导出；家庭组功能需注册登录后使用。</p>
+
+            <p class="auth-switch-line" hidden>
+              <span id="auth-switch-label">还没有账号？</span>
+              <button id="auth-switch" class="text-button" type="button">注册新账户</button>
+            </p>
           </form>
         </div>
-        <footer class="auth-footer"><span>分寸 · 个人生活账本</span><span>让每一分，都有分寸。</span></footer>
+
+        <footer class="auth-footer">
+          <span>分寸账本</span>
+          <span>同源会话认证 · 金额按分存储</span>
+        </footer>
       </section>
 
       <div id="workspace" class="workspace" hidden>
         <aside class="sidebar">
-          <a class="brand" href="#overview" aria-label="分寸首页"><span class="brand-mark" aria-hidden="true">寸</span><span class="brand-name">分寸<span class="brand-sub">PERSONAL LEDGER</span></span></a>
-          <span class="nav-section-label">工作台</span>
+          <div class="sidebar-head">
+            <a class="brand" href="#overview" aria-label="分寸首页">
+              <span class="brand-mark" aria-hidden="true">寸</span>
+              <span class="brand-name">分寸账本</span>
+            </a>
+          </div>
+
           <nav class="main-nav" aria-label="主导航">
-            <button class="nav-link is-active" data-view="overview" type="button" title="总览" aria-label="总览"><svg class="icon"><use href="#i-grid"/></svg><span>总览</span></button>
-            <button class="nav-link" data-view="analysis" type="button" title="数据分析" aria-label="数据分析"><svg class="icon"><use href="#i-chart"/></svg><span>数据分析</span></button>
-            <button class="nav-link" data-view="transactions" type="button" title="收支明细" aria-label="收支明细"><svg class="icon"><use href="#i-receipt"/></svg><span>收支明细</span><span id="nav-count" class="nav-count">0</span></button>
-             <button id="household-nav-link" class="nav-link" data-view="household" type="button" title="家庭组" aria-label="家庭组"><svg class="icon"><use href="#i-home"/></svg><span>家庭组</span></button>
+            <button class="nav-link is-active" data-view="overview" type="button" title="总览" aria-label="总览">
+              <svg class="icon"><use href="#i-grid"/></svg>
+              <span>总览</span>
+            </button>
+            <button class="nav-link" data-view="analysis" type="button" title="数据分析" aria-label="数据分析">
+              <svg class="icon"><use href="#i-chart"/></svg>
+              <span>数据分析</span>
+            </button>
+            <button class="nav-link" data-view="transactions" type="button" title="收支明细" aria-label="收支明细">
+              <svg class="icon"><use href="#i-receipt"/></svg>
+              <span>收支明细</span>
+              <span id="nav-count" class="nav-count">0</span>
+            </button>
+            <button id="household-nav-link" class="nav-link" data-view="household" type="button" title="家庭组" aria-label="家庭组">
+              <svg class="icon"><use href="#i-home"/></svg>
+              <span>家庭组</span>
+            </button>
           </nav>
-          <section class="sidebar-rule"><span class="nav-section-label">本月概览</span><div class="sidebar-rule-label"><span>生活支出</span><strong id="budget-spent-small">¥0</strong></div><div class="budget-progress-track"><span id="budget-progress-small"></span></div><p id="budget-caption-small">支出占收入 0%</p></section>
-          <div class="sidebar-bottom"><div class="sidebar-note"><svg class="icon"><use href="#i-sparkle"/></svg><p>理性规划，<br>也别忘了好好生活。</p></div><div class="sidebar-account"><span id="account-avatar" class="avatar">林</span><span class="account-info"><strong id="account-name">林同学</strong><span id="account-email">demo@fencun.local</span><small id="account-profile">学生账本</small></span><button id="logout-button" class="icon-button logout-button" type="button" aria-label="退出登录" title="退出登录"><svg class="icon"><use href="#i-arrow-left"/></svg></button></div></div>
+
+          <section class="sidebar-rule" aria-label="本月支出占收入比例">
+            <div class="sidebar-rule-label">
+              <span>本月支出</span>
+              <strong id="budget-spent-small">¥0.00</strong>
+            </div>
+            <div class="budget-progress-track"><span id="budget-progress-small"></span></div>
+            <p id="budget-caption-small">记录收入后显示收支比例</p>
+          </section>
+
+          <div class="sidebar-bottom">
+            <button class="theme-toggle sidebar-theme-toggle" type="button" data-theme-toggle aria-label="切换深色模式">
+              <svg class="icon theme-icon-sun"><use href="#i-sun"/></svg>
+              <svg class="icon theme-icon-moon"><use href="#i-moon"/></svg>
+              <span class="theme-toggle-text">深色模式</span>
+            </button>
+
+            <div class="sidebar-account">
+              <span id="account-avatar" class="avatar">林</span>
+              <span class="account-info">
+                <strong id="account-name">林同学</strong>
+                <span id="account-email">demo@fencun.local</span>
+                <small id="account-profile">学生账本</small>
+              </span>
+              <button id="logout-button" class="icon-button logout-button" type="button" aria-label="退出登录" title="退出登录">
+                <svg class="icon"><use href="#i-logout"/></svg>
+              </button>
+            </div>
+          </div>
         </aside>
 
         <section class="main-panel">
-          <header class="topbar"><div id="breadcrumb" class="breadcrumb"><span>工作台</span><svg class="icon"><use href="#i-chevron"/></svg><strong id="breadcrumb-current">总览</strong></div><div class="topbar-right"><span id="today-label" class="today-label"></span><div id="ledger-switch" class="ledger-switch" role="group" aria-label="切换账本"><button class="ledger-tab is-active" data-scope="personal" type="button" aria-pressed="true">个人</button><button id="household-ledger-tab" class="ledger-tab" data-scope="household" type="button" aria-pressed="false" hidden>家庭</button><button id="member-ledger-tab" class="ledger-tab" data-scope="member" type="button" aria-pressed="false" hidden>成员账本</button></div><button id="quick-add" class="button button-primary topbar-add" type="button"><svg class="icon"><use href="#i-plus"/></svg><span>记一笔</span></button></div></header>
+          <header class="topbar">
+            <div class="topbar-left">
+              <a class="mobile-brand" href="#overview" aria-label="分寸账本">
+                <span class="brand-mark" aria-hidden="true">寸</span>
+              </a>
+              <div id="breadcrumb" class="breadcrumb">
+                <span>工作台</span>
+                <svg class="icon"><use href="#i-chevron"/></svg>
+                <strong id="breadcrumb-current">总览</strong>
+              </div>
+            </div>
+
+            <div class="topbar-right">
+              <span id="today-label" class="today-label"></span>
+              <div id="ledger-switch" class="ledger-switch" role="group" aria-label="切换账本">
+                <button class="ledger-tab is-active" data-scope="personal" type="button" aria-pressed="true">个人</button>
+                <button id="household-ledger-tab" class="ledger-tab" data-scope="household" type="button" aria-pressed="false" hidden>家庭</button>
+                <button id="member-ledger-tab" class="ledger-tab" data-scope="member" type="button" aria-pressed="false" hidden>成员账本</button>
+              </div>
+              <button class="icon-button mobile-only-action" type="button" data-theme-toggle aria-label="切换深色模式" title="切换深色模式">
+                <svg class="icon theme-icon-sun"><use href="#i-sun"/></svg>
+                <svg class="icon theme-icon-moon"><use href="#i-moon"/></svg>
+              </button>
+              <button id="mobile-logout-button" class="icon-button mobile-only-action" type="button" aria-label="退出登录" title="退出登录">
+                <svg class="icon"><use href="#i-logout"/></svg>
+              </button>
+              <button id="quick-add" class="button button-primary topbar-add" type="button">
+                <svg class="icon"><use href="#i-plus"/></svg>
+                <span>记一笔</span>
+              </button>
+            </div>
+          </header>
 
           <div class="page-content">
             <section id="overview-view" class="page-view" aria-label="账本总览">
-              <div class="welcome-row"><div><span class="eyebrow" id="welcome-date">今天也要过得有分寸</span><h1 id="welcome-title">早上好，林同学 <span class="greeting-dot">。</span></h1><p id="welcome-caption">一笔一笔，把日子记得明明白白。</p></div><label class="month-picker"><svg class="icon"><use href="#i-calendar"/></svg><input id="overview-month" type="month" aria-label="选择统计月份"></label></div>
+              <div class="page-header">
+                <div>
+                  <span class="page-date" id="welcome-date"></span>
+                  <h1 id="welcome-title">你好，林同学</h1>
+                  <p id="welcome-caption">个人账本数据按月聚合展示</p>
+                </div>
+                <label class="month-picker">
+                  <svg class="icon"><use href="#i-calendar"/></svg>
+                  <input id="overview-month" type="month" aria-label="选择统计月份">
+                </label>
+              </div>
 
               <div class="stat-grid" aria-label="月度收支汇总">
-                <article class="stat-card"><div class="stat-label"><span class="stat-dot expense-dot"></span>本月支出</div><div id="stat-expenses" class="stat-value">¥0.00</div><div class="stat-foot"><span id="stat-expense-count">0 笔记录</span><span class="stat-corner"><svg class="icon"><use href="#i-arrow-down"/></svg></span></div><span class="stat-decoration expense-decoration" aria-hidden="true">支</span></article>
-                <article class="stat-card"><div class="stat-label"><span class="stat-dot income-dot"></span>本月收入</div><div id="stat-income" class="stat-value">¥0.00</div><div class="stat-foot"><span>按实际入账统计</span><span class="stat-corner"><svg class="icon"><use href="#i-arrow-up"/></svg></span></div><span class="stat-decoration income-decoration" aria-hidden="true">入</span></article>
-                <article class="stat-card balance-card"><div class="stat-label"><span class="stat-dot balance-dot"></span>结余</div><div id="stat-balance" class="stat-value">¥0.00</div><div class="stat-foot"><span>收入 · 支出</span><span class="balance-status"><svg class="icon"><use href="#i-sparkle"/></svg> 本月收支</span></div><span class="stat-decoration balance-decoration" aria-hidden="true">余</span></article>
+                <article class="stat-card">
+                  <div class="stat-head">
+                    <span class="stat-label"><span class="stat-dot expense-dot"></span>本月支出</span>
+                    <span class="stat-corner is-expense"><svg class="icon"><use href="#i-arrow-down"/></svg></span>
+                  </div>
+                  <div id="stat-expenses" class="stat-value">¥0.00</div>
+                  <div class="stat-foot"><span id="stat-expense-count">0 笔记录</span></div>
+                </article>
+                <article class="stat-card">
+                  <div class="stat-head">
+                    <span class="stat-label"><span class="stat-dot income-dot"></span>本月收入</span>
+                    <span class="stat-corner is-income"><svg class="icon"><use href="#i-arrow-up"/></svg></span>
+                  </div>
+                  <div id="stat-income" class="stat-value">¥0.00</div>
+                  <div class="stat-foot"><span>按实际入账汇总</span></div>
+                </article>
+                <article class="stat-card">
+                  <div class="stat-head">
+                    <span class="stat-label"><span class="stat-dot balance-dot"></span>本月结余</span>
+                    <span class="stat-corner is-balance"><svg class="icon"><use href="#i-wallet"/></svg></span>
+                  </div>
+                  <div id="stat-balance" class="stat-value">¥0.00</div>
+                  <div class="stat-foot"><span>当月收入减支出</span></div>
+                </article>
               </div>
 
               <div class="analysis-grid">
-                <section class="panel chart-panel" aria-labelledby="trend-title"><div class="panel-heading"><div><span class="panel-kicker">INCOME & EXPENSE</span><h2 id="trend-title">收支走势</h2></div><div class="chart-tools"><div class="chart-legend"><span><i class="legend-dot legend-expense"></i>支出</span><span><i class="legend-dot legend-income"></i>收入</span></div><div class="trend-controls" role="group" aria-label="收支走势周期"><button class="trend-control is-active" data-trend-mode="month" type="button" aria-pressed="true">按月</button><button class="trend-control" data-trend-mode="day" type="button" aria-pressed="false">按日</button></div></div></div><div id="trend-chart" class="trend-chart"><p class="chart-empty">收支数据正在加载</p></div><div class="chart-foot"><span><span class="chart-foot-dot"></span><span id="trend-period-caption">最近六个月的收支变化</span></span><span id="chart-month-total"></span></div></section>
-                <section class="panel category-panel" aria-labelledby="category-title"><div class="panel-heading"><div><span class="panel-kicker">WHERE IT GOES</span><h2 id="category-title">支出分类</h2></div><button class="icon-button subtle-button" type="button" data-view="transactions" aria-label="查看全部收支明细" title="查看收支明细"><svg class="icon"><use href="#i-chevron"/></svg></button></div><div id="category-list" class="category-list"><p class="chart-empty">分类正在加载</p></div><div class="category-foot"><span id="category-caption">本月主要支出分类</span><svg class="icon"><use href="#i-trend"/></svg></div></section>
+                <section class="panel chart-panel" aria-labelledby="trend-title">
+                  <div class="panel-heading">
+                    <div>
+                      <h2 id="trend-title">收支走势</h2>
+                      <span class="panel-sub" id="trend-period-caption">最近六个月的收支变化</span>
+                    </div>
+                    <div class="chart-tools">
+                      <div class="chart-legend">
+                        <span><i class="legend-dot legend-expense"></i>支出</span>
+                        <span><i class="legend-dot legend-income"></i>收入</span>
+                      </div>
+                      <div class="trend-controls" role="group" aria-label="收支走势周期">
+                        <button class="trend-control is-active" data-trend-mode="month" type="button" aria-pressed="true">按月</button>
+                        <button class="trend-control" data-trend-mode="day" type="button" aria-pressed="false">按日</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div id="trend-chart" class="trend-chart">
+                    <p class="chart-empty">收支数据正在加载</p>
+                  </div>
+                  <div class="chart-foot">
+                    <span>悬停节点查看具体金额</span>
+                    <span id="chart-month-total"></span>
+                  </div>
+                </section>
+
+                <section class="panel category-panel" aria-labelledby="category-title">
+                  <div class="panel-heading">
+                    <div>
+                      <h2 id="category-title">支出分类</h2>
+                      <span class="panel-sub" id="category-caption">本月主要支出分类</span>
+                    </div>
+                    <button class="icon-button subtle-button" type="button" data-view="transactions" aria-label="查看全部收支明细" title="查看收支明细">
+                      <svg class="icon"><use href="#i-chevron"/></svg>
+                    </button>
+                  </div>
+                  <div id="category-list" class="category-list">
+                    <p class="chart-empty">分类正在加载</p>
+                  </div>
+                </section>
               </div>
 
-              <section class="panel recent-panel" aria-labelledby="recent-title"><div class="panel-heading recent-heading"><div><span class="panel-kicker">A LITTLE EVERY DAY</span><h2 id="recent-title">最近记录</h2></div><button class="text-button view-all-button" type="button" data-view="transactions">查看全部 <svg class="icon"><use href="#i-chevron"/></svg></button></div><div id="recent-list" class="transaction-list"><p class="chart-empty">记录正在加载</p></div></section>
-
-              <section class="closing-note"><svg class="icon"><use href="#i-sparkle"/></svg><span>收支有度，心里有数。</span><span class="closing-note-line"></span><span>记录生活，不定义生活。</span></section>
+              <section class="panel recent-panel" aria-labelledby="recent-title">
+                <div class="panel-heading recent-heading">
+                  <div>
+                    <h2 id="recent-title">最近记录</h2>
+                    <span class="panel-sub">当月最近 5 笔收支</span>
+                  </div>
+                  <button class="text-button view-all-button" type="button" data-view="transactions">
+                    <span>查看全部</span>
+                    <svg class="icon"><use href="#i-chevron"/></svg>
+                  </button>
+                </div>
+                <div id="recent-list" class="transaction-list">
+                  <p class="chart-empty">记录正在加载</p>
+                </div>
+              </section>
             </section>
 
             <section id="analysis-view" class="page-view" aria-label="数据分析" hidden>
-              <div class="records-title-row analysis-title-row"><div><span class="eyebrow">A CLOSER LOOK</span><h1>数据分析</h1><p>从日常记录里，看看收支的节奏。</p></div><label class="month-picker"><svg class="icon"><use href="#i-calendar"/></svg><input id="analysis-month" type="month" aria-label="选择分析月份"></label></div>
+              <div class="page-header">
+                <div>
+                  <h1>数据分析</h1>
+                  <p>从消费频率、环比与分类构成查看当月收支状况</p>
+                </div>
+                <label class="month-picker">
+                  <svg class="icon"><use href="#i-calendar"/></svg>
+                  <input id="analysis-month" type="month" aria-label="选择分析月份">
+                </label>
+              </div>
+
               <div class="insight-grid" aria-label="月度分析指标">
-                <article class="insight-card" data-metric="change"><span class="insight-label">支出环比</span><strong id="analysis-change-value" class="insight-value">—</strong><span id="analysis-change-note" class="insight-note">与上月相比</span></article>
-                <article class="insight-card" data-metric="average"><span class="insight-label">有消费日均</span><strong id="analysis-average-value" class="insight-value">—</strong><span id="analysis-average-note" class="insight-note">按有支出的日期计算</span></article>
-                <article class="insight-card" data-metric="saving"><span class="insight-label">结余率</span><strong id="analysis-saving-value" class="insight-value">—</strong><span id="analysis-saving-note" class="insight-note">结余 ÷ 收入</span></article>
-                <article class="insight-card" data-metric="days"><span class="insight-label">消费天数</span><strong id="analysis-days-value" class="insight-value">—</strong><span id="analysis-days-note" class="insight-note">本月有支出的日期</span></article>
+                <article class="insight-card" data-metric="change">
+                  <span class="insight-label">支出环比</span>
+                  <strong id="analysis-change-value" class="insight-value">—</strong>
+                  <span id="analysis-change-note" class="insight-note">与上月相比</span>
+                </article>
+                <article class="insight-card" data-metric="average">
+                  <span class="insight-label">有消费日均</span>
+                  <strong id="analysis-average-value" class="insight-value">—</strong>
+                  <span id="analysis-average-note" class="insight-note">按有支出的日期计算</span>
+                </article>
+                <article class="insight-card" data-metric="saving">
+                  <span class="insight-label">结余率</span>
+                  <strong id="analysis-saving-value" class="insight-value">—</strong>
+                  <span id="analysis-saving-note" class="insight-note">结余 ÷ 收入</span>
+                </article>
+                <article class="insight-card" data-metric="days">
+                  <span class="insight-label">消费天数</span>
+                  <strong id="analysis-days-value" class="insight-value">—</strong>
+                  <span id="analysis-days-note" class="insight-note">本月有支出的日期</span>
+                </article>
               </div>
 
               <div class="analytics-grid">
-                <section class="panel daily-analysis-panel" aria-labelledby="daily-analysis-title"><div class="panel-heading"><div><span class="panel-kicker">DAILY SPENDING</span><h2 id="daily-analysis-title">每日支出</h2></div><span class="analysis-unit">按记账日期</span></div><div id="daily-analysis-chart" class="daily-analysis-chart"><p class="chart-empty">每日数据正在加载</p></div><div class="analysis-foot"><span><i class="legend-dot legend-expense"></i>支出金额</span><span id="analysis-day-caption"></span></div></section>
-                <section class="panel comparison-panel" aria-labelledby="comparison-title"><div class="panel-heading"><div><span class="panel-kicker">MONTH OVER MONTH</span><h2 id="comparison-title">与上月对比</h2></div></div><div class="compare-legend"><span><i class="compare-swatch current-period"></i>本月</span><span><i class="compare-swatch previous-period"></i>上月</span></div><div id="month-comparison" class="month-comparison"><p class="chart-empty">月度对比正在加载</p></div><p class="comparison-note">环比按同一用户已记录的金额计算，不包含预算或预测。</p></section>
+                <section class="panel daily-analysis-panel" aria-labelledby="daily-analysis-title">
+                  <div class="panel-heading">
+                    <div>
+                      <h2 id="daily-analysis-title">每日支出</h2>
+                      <span class="panel-sub">按日历天分布</span>
+                    </div>
+                    <span class="analysis-unit" id="analysis-day-caption"></span>
+                  </div>
+                  <div id="daily-analysis-chart" class="daily-analysis-chart">
+                    <p class="chart-empty">每日数据正在加载</p>
+                  </div>
+                </section>
+
+                <section class="panel comparison-panel" aria-labelledby="comparison-title">
+                  <div class="panel-heading">
+                    <div>
+                      <h2 id="comparison-title">与上月对比</h2>
+                      <span class="panel-sub">收支总额对照</span>
+                    </div>
+                  </div>
+                  <div class="compare-legend">
+                    <span><i class="compare-swatch current-period"></i>本月</span>
+                    <span><i class="compare-swatch previous-period"></i>上月</span>
+                  </div>
+                  <div id="month-comparison" class="month-comparison">
+                    <p class="chart-empty">月度对比正在加载</p>
+                  </div>
+                </section>
               </div>
 
               <div class="analysis-detail-grid">
-                <section class="panel detail-panel" aria-labelledby="analysis-category-title"><div class="panel-heading"><div><span class="panel-kicker">SPENDING MIX</span><h2 id="analysis-category-title">支出分类明细</h2></div></div><div id="analysis-category-list" class="analysis-category-list"><p class="chart-empty">分类正在加载</p></div></section>
-                <section class="panel detail-panel largest-expense-panel" aria-labelledby="largest-expense-title"><div class="panel-heading"><div><span class="panel-kicker">THE LARGEST ENTRY</span><h2 id="largest-expense-title">最大单笔支出</h2></div></div><div id="largest-expense" class="largest-expense"><p class="chart-empty">记录正在加载</p></div></section>
+                <section class="panel detail-panel" aria-labelledby="analysis-category-title">
+                  <div class="panel-heading">
+                    <div>
+                      <h2 id="analysis-category-title">支出分类构成</h2>
+                      <span class="panel-sub">全部分类金额与笔数占比</span>
+                    </div>
+                  </div>
+                  <div id="analysis-category-list" class="analysis-category-list">
+                    <p class="chart-empty">分类正在加载</p>
+                  </div>
+                </section>
+
+                <section class="panel detail-panel largest-expense-panel" aria-labelledby="largest-expense-title">
+                  <div class="panel-heading">
+                    <div>
+                      <h2 id="largest-expense-title">最大单笔支出</h2>
+                      <span class="panel-sub">当月最高单笔开销</span>
+                    </div>
+                  </div>
+                  <div id="largest-expense" class="largest-expense">
+                    <p class="chart-empty">记录正在加载</p>
+                  </div>
+                </section>
               </div>
-              <p class="analysis-disclaimer">统计仅基于当前账本中已录入的流水；结余率不是投资收益率，也不代表未来支出。</p>
+
+              <p class="analysis-disclaimer">以上指标均基于当前账本已录入的流水计算，不包含预算或预测。</p>
             </section>
 
             <section id="transactions-view" class="page-view" aria-label="收支明细" hidden>
-              <div class="records-title-row"><div><span class="eyebrow">YOUR FINANCIAL STORY</span><h1>收支明细</h1><p>每一笔日常，都值得认真记下。</p></div><label class="month-picker"><svg class="icon"><use href="#i-calendar"/></svg><input id="records-month" type="month" aria-label="选择记录月份"></label></div>
-              <section class="panel records-panel"><div class="records-toolbar"><div class="filter-tabs" role="group" aria-label="按收支类型筛选"><button class="filter-tab is-selected" data-filter="all" type="button">全部</button><button class="filter-tab" data-filter="expense" type="button">支出</button><button class="filter-tab" data-filter="income" type="button">收入</button></div><div class="records-actions"><label class="search-box"><svg class="icon"><use href="#i-search"/></svg><input id="record-search" type="search" placeholder="搜索分类、项目、内容或地点" aria-label="搜索分类、项目、内容或地点"><kbd>⌘ F</kbd></label><span class="toolbar-divider"></span><button id="import-button" class="button button-outline action-button" type="button"><svg class="icon"><use href="#i-upload"/></svg><span>导入</span></button><button id="export-button" class="button button-outline action-button" type="button"><svg class="icon"><use href="#i-download"/></svg><span>导出</span></button><input id="import-file" type="file" accept=".csv,text/csv,text/plain" hidden></div></div><div class="records-table-wrap"><table class="records-table"><thead><tr><th scope="col">分类</th><th scope="col">项目 / 内容</th><th scope="col">日期 · 时间 / 地点</th><th scope="col">金额</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody id="records-body"></tbody></table><div id="records-empty" class="empty-state" hidden><span class="empty-icon"><svg class="icon"><use href="#i-receipt"/></svg></span><strong>还没有找到记录</strong><span>换个日期或分类看看，或者记下第一笔生活。</span><button class="button button-outline action-button" data-empty-add type="button"><svg class="icon"><use href="#i-plus"/></svg>记一笔</button></div></div><footer class="records-footer"><span id="record-count">共 0 条记录</span><span>展示当前筛选范围内的记录</span></footer></section>
-              <div class="records-tip"><svg class="icon"><use href="#i-sparkle"/></svg><span>账本是自己的，分寸也是自己的。</span><button id="template-download" class="text-button" type="button">下载 CSV 模板 <svg class="icon"><use href="#i-download"/></svg></button></div>
+              <div class="page-header">
+                <div>
+                  <h1>收支明细</h1>
+                  <p>支持按月筛选、关键词搜索与标准 CSV 批量导入导出</p>
+                </div>
+                <label class="month-picker">
+                  <svg class="icon"><use href="#i-calendar"/></svg>
+                  <input id="records-month" type="month" aria-label="选择记录月份">
+                </label>
+              </div>
+
+              <section class="panel records-panel">
+                <div class="records-toolbar">
+                  <div class="filter-tabs" role="group" aria-label="按收支类型筛选">
+                    <button class="filter-tab is-selected" data-filter="all" type="button">全部</button>
+                    <button class="filter-tab" data-filter="expense" type="button">支出</button>
+                    <button class="filter-tab" data-filter="income" type="button">收入</button>
+                  </div>
+                  <div class="records-actions">
+                    <label class="search-box">
+                      <svg class="icon"><use href="#i-search"/></svg>
+                      <input id="record-search" type="search" placeholder="搜索分类、项目、内容或地点" aria-label="搜索分类、项目、内容或地点">
+                      <kbd>Ctrl F</kbd>
+                    </label>
+                    <span class="toolbar-divider"></span>
+                    <button id="import-button" class="button button-outline action-button" type="button">
+                      <svg class="icon"><use href="#i-upload"/></svg>
+                      <span>导入 CSV</span>
+                    </button>
+                    <button id="export-button" class="button button-outline action-button" type="button">
+                      <svg class="icon"><use href="#i-download"/></svg>
+                      <span>导出 CSV</span>
+                    </button>
+                    <input id="import-file" type="file" accept=".csv,text/csv,text/plain" hidden>
+                  </div>
+                </div>
+
+                <div class="records-table-wrap">
+                  <table class="records-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">分类</th>
+                        <th scope="col">项目与内容</th>
+                        <th scope="col">日期 · 时间 / 地点</th>
+                        <th scope="col">金额</th>
+                        <th scope="col"><span class="sr-only">操作</span></th>
+                      </tr>
+                    </thead>
+                    <tbody id="records-body"></tbody>
+                  </table>
+                  <div id="records-empty" class="empty-state" hidden>
+                    <span class="empty-icon"><svg class="icon"><use href="#i-receipt"/></svg></span>
+                    <strong>暂无符合条件的记录</strong>
+                    <span>切换月份、调整筛选关键词，或新增一条流水。</span>
+                    <button class="button button-outline action-button" data-empty-add type="button">
+                      <svg class="icon"><use href="#i-plus"/></svg>
+                      <span>记一笔</span>
+                    </button>
+                  </div>
+                </div>
+
+                <footer class="records-footer">
+                  <span id="record-count">共 0 条记录</span>
+                  <button id="template-download" class="text-button" type="button">
+                    <span>下载 CSV 导入模板</span>
+                    <svg class="icon"><use href="#i-download"/></svg>
+                  </button>
+                </footer>
+              </section>
             </section>
 
             <section id="household-view" class="page-view" aria-label="家庭组" hidden>
-              <div class="records-title-row"><div><span class="eyebrow">SHARED HOUSEHOLD</span><h1>家庭组</h1><p>邀请家人加入，共同记录家庭的收入与开支。</p></div></div>
-              <div id="household-empty" class="household-setup-grid">
-                <form id="household-create-form" class="panel household-form"><span class="panel-kicker">CREATE A HOUSEHOLD</span><h2>创建家庭组</h2><p>由你管理邀请，成员可以共同查看和记账。</p><label class="field"><span>家庭组名称</span><input name="name" maxlength="40" minlength="2" placeholder="例如：林家账本" required></label><button class="button button-primary" type="submit">创建家庭组</button></form>
-                <form id="household-join-form" class="panel household-form"><span class="panel-kicker">JOIN A HOUSEHOLD</span><h2>加入家庭组</h2><p>使用家庭组创建者分享的 10 位邀请码。</p><label class="field"><span>家庭邀请码</span><input name="inviteCode" maxlength="10" minlength="10" autocomplete="off" placeholder="输入 10 位邀请码" required></label><button class="button button-outline" type="submit">加入家庭组</button></form>
+              <div class="page-header">
+                <div>
+                  <h1>家庭组</h1>
+                  <p>创建或加入家庭组以共同记录家庭账本，个人流水默认保持私密</p>
+                </div>
               </div>
+
+              <div id="household-empty" class="household-setup-grid">
+                <form id="household-create-form" class="panel household-form">
+                  <h2>创建家庭组</h2>
+                  <p>生成 10 位邀请码，邀请其他家庭成员共同维护共享账本。</p>
+                  <label class="field">
+                    <span>家庭组名称</span>
+                    <input name="name" maxlength="40" minlength="2" placeholder="例如：林家账本" required>
+                  </label>
+                  <button class="button button-primary" type="submit">创建家庭组</button>
+                </form>
+
+                <form id="household-join-form" class="panel household-form">
+                  <h2>加入家庭组</h2>
+                  <p>输入创建者提供的 10 位邀请码即可立即加入。</p>
+                  <label class="field">
+                    <span>家庭邀请码</span>
+                    <input name="inviteCode" maxlength="10" minlength="10" autocomplete="off" placeholder="10 位字母与数字组合" required>
+                  </label>
+                  <button class="button button-outline" type="submit">加入家庭组</button>
+                </form>
+              </div>
+
               <section id="household-detail" class="panel household-detail" hidden>
-                <div class="household-heading"><div><span class="panel-kicker">YOUR HOUSEHOLD</span><h2 id="household-name">家庭组</h2><p id="household-member-count">0 位成员</p></div><button id="household-leave" class="button button-outline" type="button" hidden>退出家庭组</button></div>
-                <div class="invite-row"><div><span>邀请家人加入</span><strong id="household-invite-code"></strong></div><div class="invite-actions"><button id="household-refresh-invite" class="icon-button" type="button" aria-label="更换邀请码" title="更换邀请码" hidden><svg class="icon"><use href="#i-refresh"/></svg></button><button id="household-copy-invite" class="icon-button" type="button" aria-label="复制邀请码" title="复制邀请码"><svg class="icon"><use href="#i-copy"/></svg></button></div></div>
-                <div class="household-members-heading"><h3>家庭成员</h3><span>共同维护家庭账本</span></div><ul id="household-members" class="household-members"></ul>
-                 <section id="household-access-panel" class="household-access-panel" hidden><div class="household-members-heading"><h3>个人账本访问</h3><span>申请后需对方同意</span></div><p class="household-access-help">家庭账本对成员共享；查看成员的个人账本前，需要先发送访问请求。</p><div id="household-access-incoming" class="access-request-list"></div></section>
+                <div class="household-heading">
+                  <div>
+                    <h2 id="household-name">家庭组</h2>
+                    <p id="household-member-count">0 位成员</p>
+                  </div>
+                  <button id="household-leave" class="button button-outline button-danger-outline" type="button" hidden>退出家庭组</button>
+                </div>
+
+                <div class="invite-row">
+                  <div>
+                    <span>家庭邀请码</span>
+                    <strong id="household-invite-code"></strong>
+                  </div>
+                  <div class="invite-actions">
+                    <button id="household-refresh-invite" class="icon-button" type="button" aria-label="更换邀请码" title="更换邀请码" hidden>
+                      <svg class="icon"><use href="#i-refresh"/></svg>
+                    </button>
+                    <button id="household-copy-invite" class="icon-button" type="button" aria-label="复制邀请码" title="复制邀请码">
+                      <svg class="icon"><use href="#i-copy"/></svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="household-members-heading">
+                  <h3>家庭成员</h3>
+                  <span>所有成员均可新增或编辑家庭共享流水</span>
+                </div>
+                <ul id="household-members" class="household-members"></ul>
+
+                <section id="household-access-panel" class="household-access-panel" hidden>
+                  <div class="household-members-heading">
+                    <h3>个人账本访问审批</h3>
+                    <span>批准后对方仅拥有只读与导出权限</span>
+                  </div>
+                  <div id="household-access-incoming" class="access-request-list"></div>
+                </section>
               </section>
             </section>
           </div>
         </section>
+
+        <nav class="mobile-tabbar" aria-label="移动端导航">
+          <button class="mobile-tab is-active" data-view="overview" type="button">
+            <svg class="icon"><use href="#i-grid"/></svg>
+            <span>总览</span>
+          </button>
+          <button class="mobile-tab" data-view="analysis" type="button">
+            <svg class="icon"><use href="#i-chart"/></svg>
+            <span>分析</span>
+          </button>
+          <button class="mobile-tab" data-view="transactions" type="button">
+            <svg class="icon"><use href="#i-receipt"/></svg>
+            <span>明细</span>
+          </button>
+          <button id="mobile-household-tab" class="mobile-tab" data-view="household" type="button">
+            <svg class="icon"><use href="#i-home"/></svg>
+            <span>家庭</span>
+          </button>
+        </nav>
       </div>
 
       <dialog id="entry-dialog" class="entry-dialog" aria-labelledby="entry-title">
         <form id="entry-form" method="dialog" novalidate>
-          <div class="dialog-heading"><div><span class="panel-kicker">MAKE IT COUNT</span><h2 id="entry-title">记下这一笔</h2><p>认真记录，也认真生活。</p></div><button class="icon-button dialog-close" type="button" data-close-dialog aria-label="关闭" title="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div>
-          <div class="entry-type-tabs" role="group" aria-label="记录类型"><button class="entry-type is-active" type="button" data-kind="expense"><svg class="icon"><use href="#i-arrow-down"/></svg>支出</button><button class="entry-type" type="button" data-kind="income"><svg class="icon"><use href="#i-arrow-up"/></svg>收入</button></div>
-          <label class="field amount-field"><span>金额 <span class="required-mark">*</span></span><div class="amount-input"><span>¥</span><input name="amount" type="number" min="0.01" max="100000000" step="0.01" placeholder="0.00" inputmode="decimal" required></div></label>
-          <label class="field"><span>分类 <span class="required-mark">*</span></span><select name="category" required></select></label>
-          <label class="field"><span>日期 <span class="required-mark">*</span></span><input name="occurredOn" type="date" required></label>
-          <label class="field"><span>具体时间 <span class="field-optional">选填 · 时分秒</span></span><input name="detailTime" type="time" step="1"></label>
-          <label class="field"><span>地点 <span class="field-optional">选填</span></span><input name="location" type="text" maxlength="80" placeholder="例如：学校、家、超市"></label>
-          <label class="field"><span>项目 <span class="field-optional">选填 · 消费/收入场景</span></span><input class="example-placeholder-input" name="project" type="text" maxlength="120" placeholder="例如：午饭，外卖"></label>
-          <label class="field"><span>内容 <span class="field-optional">选填 · 具体是什么</span></span><input class="example-placeholder-input" name="content" type="text" maxlength="120" placeholder="例如：土豆牛肉盖浇饭"></label>
+          <div class="dialog-heading">
+            <div>
+              <h2 id="entry-title">记一笔</h2>
+              <p>选择类型、填写金额与分类后保存</p>
+            </div>
+            <button class="icon-button dialog-close" type="button" data-close-dialog aria-label="关闭" title="关闭">
+              <svg class="icon"><use href="#i-close"/></svg>
+            </button>
+          </div>
+
+          <div class="entry-type-tabs" role="group" aria-label="记录类型">
+            <button class="entry-type is-active" type="button" data-kind="expense">
+              <svg class="icon"><use href="#i-arrow-down"/></svg>
+              <span>支出</span>
+            </button>
+            <button class="entry-type" type="button" data-kind="income">
+              <svg class="icon"><use href="#i-arrow-up"/></svg>
+              <span>收入</span>
+            </button>
+          </div>
+
+          <label class="field amount-field">
+            <span>金额 <span class="required-mark">*</span></span>
+            <div class="amount-input">
+              <span>¥</span>
+              <input name="amount" type="number" min="0.01" max="100000000" step="0.01" placeholder="0.00" inputmode="decimal" required>
+            </div>
+          </label>
+
+          <div class="field-row">
+            <label class="field">
+              <span>分类 <span class="required-mark">*</span></span>
+              <select name="category" required></select>
+            </label>
+            <label class="field">
+              <span>地点 <span class="field-optional">选填</span></span>
+              <input name="location" type="text" maxlength="80" placeholder="例如：学校、家、超市">
+            </label>
+          </div>
+
+          <div class="field-row">
+            <label class="field">
+              <span>日期 <span class="required-mark">*</span></span>
+              <input name="occurredOn" type="date" required>
+            </label>
+            <label class="field">
+              <span>时间 <span class="field-optional">选填</span></span>
+              <input name="detailTime" type="time" step="1">
+            </label>
+          </div>
+
+          <label class="field">
+            <span>项目 <span class="field-optional">选填 · 消费或收入场景</span></span>
+            <input name="project" type="text" maxlength="120" placeholder="例如：午饭，外卖">
+          </label>
+          <label class="field">
+            <span>具体内容 <span class="field-optional">选填 · 具体商品或事项</span></span>
+            <input name="content" type="text" maxlength="120" placeholder="例如：土豆牛肉盖浇饭">
+          </label>
+
           <p id="entry-error" class="form-error" role="alert" hidden></p>
-          <div class="dialog-actions"><button class="button button-outline" type="button" data-close-dialog>再想想</button><button id="entry-submit" class="button button-primary" type="submit"><svg class="icon"><use href="#i-plus"/></svg>保存记录</button></div>
+          <div class="dialog-actions">
+            <button class="button button-outline" type="button" data-close-dialog>取消</button>
+            <button id="entry-submit" class="button button-primary" type="submit">
+              <svg class="icon"><use href="#i-plus"/></svg>
+              <span>保存记录</span>
+            </button>
+          </div>
         </form>
       </dialog>
+
+      <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+        <div class="confirm-box">
+          <h3 id="confirm-title">确认操作</h3>
+          <p id="confirm-message"></p>
+          <div class="dialog-actions">
+            <button id="confirm-cancel" class="button button-outline" type="button">取消</button>
+            <button id="confirm-ok" class="button button-primary" type="button">确定</button>
+          </div>
+        </div>
+      </dialog>
+
       <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+      <div id="chart-tooltip" class="chart-tooltip" hidden role="status"></div>
     </main>
   </body>
 </html>
