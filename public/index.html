@@ -8,6 +8,7 @@
     <meta name="description" content="分寸账本：简洁清晰的个人与家庭日常收支管理工具。">
     <title>分寸 · 个人与家庭账本</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <script src="/theme-boot.js"></script>
     <link rel="stylesheet" href="/styles.css">
     <script src="/app.js" type="module"></script>
   </head>
@@ -59,6 +60,7 @@
       <symbol id="i-wallet" viewBox="0 0 24 24"><rect x="3.5" y="6" width="17" height="14" rx="2.2"/><path d="M3.5 9.5h17m-5 5h2m-12-11h11"/></symbol>
       <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="15" rx="2"/><path d="M7.5 3v5m9-5v5m-13 1.5h17M8 13h2m4 0h2m-8 3.5h2m4 0h2"/></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
       <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
       <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14m-6-6 6 6 6-6"/></symbol>
       <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6M9 12h12"/></symbol>
@@ -82,9 +84,23 @@
       <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></symbol>
       <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18 2 2 0 0 0 2-2c0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.2a1.5 1.5 0 0 1 1.5-1.5H16a5 5 0 0 0 5-5c0-4.4-4-7-9-7Z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/><circle cx="17" cy="11.5" r="1"/></symbol>
       <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="8.8" cy="9.5" r="1.4"/><path d="m20.5 15.5-4.8-4.5-6.2 6-2.5-2.2-3.5 3.2"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+      <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 5.6A9.8 9.8 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3.3 4.3M6.7 6.8C4 8.7 2.5 12 2.5 12s3.5 6.5 9.5 6.5c1.6 0 3-.4 4.3-1"/></symbol>
+      <symbol id="i-sort" viewBox="0 0 24 24"><path d="m8 9 4-4 4 4M8 15l4 4 4-4"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
     </svg>
 
     <main id="app" class="app-shell">
+      <div id="boot-loader" class="boot-loader" role="status" aria-live="polite">
+        <div class="boot-loader-card">
+          <svg class="m3-spinner" viewBox="0 0 48 48" aria-hidden="true">
+            <circle class="m3-spinner-track" cx="24" cy="24" r="19"/>
+            <circle class="m3-spinner-arc" cx="24" cy="24" r="19"/>
+          </svg>
+          <span id="boot-loader-text">正在加载分寸账本…</span>
+        </div>
+      </div>
+
       <section id="auth-screen" class="auth-screen" hidden aria-label="登录或注册">
         <header class="auth-header">
           <div class="brand">
@@ -173,7 +189,7 @@
             </ul>
           </div>
 
-          <form id="auth-form" class="auth-card">
+          <form id="auth-form" class="auth-card" novalidate>
             <div class="auth-mode-tabs" role="tablist" aria-label="登录或注册">
               <button id="auth-tab-login" class="auth-mode-tab is-active" type="button" role="tab" aria-selected="true" data-auth-mode="login">登录</button>
               <button id="auth-tab-register" class="auth-mode-tab" type="button" role="tab" aria-selected="false" data-auth-mode="register">注册新账户</button>
@@ -187,6 +203,7 @@
             <label id="name-field" class="field" hidden>
               <span>昵称</span>
               <input name="name" autocomplete="nickname" placeholder="2 到 32 个字符" minlength="2" maxlength="32">
+              <span class="field-error" data-field-error="name" hidden></span>
             </label>
             <label id="profile-field" class="field" hidden>
               <span>默认记账模板</span>
@@ -199,10 +216,18 @@
             <label class="field">
               <span>邮箱</span>
               <input name="email" type="email" autocomplete="email" placeholder="name@example.com" required maxlength="254">
+              <span class="field-error" data-field-error="email" hidden></span>
             </label>
             <label class="field">
               <span>密码</span>
-              <input name="password" type="password" autocomplete="current-password" placeholder="至少 8 位，含字母和数字" required minlength="8" maxlength="72">
+              <div class="password-wrap">
+                <input name="password" type="password" autocomplete="current-password" placeholder="至少 8 位，含字母和数字" required minlength="8" maxlength="72">
+                <button id="password-toggle" class="icon-button password-toggle" type="button" aria-label="显示密码" title="显示密码">
+                  <svg class="icon eye-open"><use href="#i-eye"/></svg>
+                  <svg class="icon eye-closed"><use href="#i-eye-off"/></svg>
+                </button>
+              </div>
+              <span class="field-error" data-field-error="password" hidden></span>
             </label>
 
             <p id="auth-error" class="form-error" role="alert" hidden></p>
@@ -331,9 +356,16 @@
                 <span>记一笔</span>
               </button>
             </div>
+            <div id="topbar-progress" class="topbar-progress" aria-hidden="true"><span></span></div>
           </header>
 
           <div class="page-content">
+            <div id="context-banner" class="context-banner" hidden role="status">
+              <svg class="icon"><use href="#i-info"/></svg>
+              <span id="context-banner-text"></span>
+              <button id="context-banner-action" class="text-button" type="button" hidden></button>
+            </div>
+
             <section id="overview-view" class="page-view" aria-label="账本总览">
               <div class="page-header">
                 <div>
@@ -341,10 +373,19 @@
                   <h1 id="welcome-title">你好，林同学</h1>
                   <p id="welcome-caption">个人账本数据按月聚合展示</p>
                 </div>
-                <label class="month-picker">
-                  <svg class="icon"><use href="#i-calendar"/></svg>
-                  <input id="overview-month" type="month" aria-label="选择统计月份">
-                </label>
+                <div class="month-control" role="group" aria-label="月份切换">
+                  <button class="icon-button month-step" type="button" data-month-step="-1" aria-label="上个月" title="上个月">
+                    <svg class="icon"><use href="#i-chevron-left"/></svg>
+                  </button>
+                  <label class="month-picker">
+                    <svg class="icon"><use href="#i-calendar"/></svg>
+                    <input id="overview-month" type="month" aria-label="选择统计月份">
+                  </label>
+                  <button class="icon-button month-step" type="button" data-month-step="1" aria-label="下个月" title="下个月">
+                    <svg class="icon"><use href="#i-chevron"/></svg>
+                  </button>
+                  <button class="month-today-btn" type="button" data-month-today>本月</button>
+                </div>
               </div>
 
               <div class="stat-grid" aria-label="月度收支汇总">
@@ -396,7 +437,7 @@
                     <p class="chart-empty">收支数据正在加载</p>
                   </div>
                   <div class="chart-foot">
-                    <span>悬停节点查看具体金额</span>
+                    <span>移动指针查看同日收支与净结余</span>
                     <span id="chart-month-total"></span>
                   </div>
                 </section>
@@ -440,10 +481,19 @@
                   <h1>数据分析</h1>
                   <p>从消费频率、环比与分类构成查看当月收支状况</p>
                 </div>
-                <label class="month-picker">
-                  <svg class="icon"><use href="#i-calendar"/></svg>
-                  <input id="analysis-month" type="month" aria-label="选择分析月份">
-                </label>
+                <div class="month-control" role="group" aria-label="月份切换">
+                  <button class="icon-button month-step" type="button" data-month-step="-1" aria-label="上个月" title="上个月">
+                    <svg class="icon"><use href="#i-chevron-left"/></svg>
+                  </button>
+                  <label class="month-picker">
+                    <svg class="icon"><use href="#i-calendar"/></svg>
+                    <input id="analysis-month" type="month" aria-label="选择分析月份">
+                  </label>
+                  <button class="icon-button month-step" type="button" data-month-step="1" aria-label="下个月" title="下个月">
+                    <svg class="icon"><use href="#i-chevron"/></svg>
+                  </button>
+                  <button class="month-today-btn" type="button" data-month-today>本月</button>
+                </div>
               </div>
 
               <div class="insight-grid" aria-label="月度分析指标">
@@ -533,12 +583,21 @@
               <div class="page-header">
                 <div>
                   <h1>收支明细</h1>
-                  <p>支持按月筛选、关键词搜索与标准 CSV 批量导入导出</p>
+                  <p>支持按月筛选、字段排序、关键词搜索与 CSV 批量导入导出</p>
                 </div>
-                <label class="month-picker">
-                  <svg class="icon"><use href="#i-calendar"/></svg>
-                  <input id="records-month" type="month" aria-label="选择记录月份">
-                </label>
+                <div class="month-control" role="group" aria-label="月份切换">
+                  <button class="icon-button month-step" type="button" data-month-step="-1" aria-label="上个月" title="上个月">
+                    <svg class="icon"><use href="#i-chevron-left"/></svg>
+                  </button>
+                  <label class="month-picker">
+                    <svg class="icon"><use href="#i-calendar"/></svg>
+                    <input id="records-month" type="month" aria-label="选择记录月份">
+                  </label>
+                  <button class="icon-button month-step" type="button" data-month-step="1" aria-label="下个月" title="下个月">
+                    <svg class="icon"><use href="#i-chevron"/></svg>
+                  </button>
+                  <button class="month-today-btn" type="button" data-month-today>本月</button>
+                </div>
               </div>
 
               <section class="panel records-panel">
@@ -571,10 +630,25 @@
                   <table class="records-table">
                     <thead>
                       <tr>
-                        <th scope="col">分类</th>
+                        <th scope="col">
+                          <button class="sort-btn" type="button" data-sort="category">
+                            <span>分类</span>
+                            <svg class="icon sort-icon"><use href="#i-sort"/></svg>
+                          </button>
+                        </th>
                         <th scope="col">项目与内容</th>
-                        <th scope="col">日期 · 时间 / 地点</th>
-                        <th scope="col">金额</th>
+                        <th scope="col">
+                          <button class="sort-btn is-active" type="button" data-sort="occurredOn" data-dir="desc">
+                            <span>日期 · 时间 / 地点</span>
+                            <svg class="icon sort-icon"><use href="#i-arrow-down"/></svg>
+                          </button>
+                        </th>
+                        <th scope="col">
+                          <button class="sort-btn sort-btn-right" type="button" data-sort="amount">
+                            <span>金额</span>
+                            <svg class="icon sort-icon"><use href="#i-sort"/></svg>
+                          </button>
+                        </th>
                         <th scope="col"><span class="sr-only">操作</span></th>
                       </tr>
                     </thead>
@@ -722,7 +796,13 @@
               <span>¥</span>
               <input name="amount" type="number" min="0.01" max="100000000" step="0.01" placeholder="0.00" inputmode="decimal" required>
             </div>
+            <span class="field-error" data-entry-error="amount" hidden></span>
           </label>
+
+          <div class="field">
+            <span>常用分类快选</span>
+            <div id="entry-category-chips" class="quick-chips" role="group" aria-label="常用分类快选"></div>
+          </div>
 
           <div class="field-row">
             <label class="field">
@@ -737,8 +817,15 @@
 
           <div class="field-row">
             <label class="field">
-              <span>日期 <span class="required-mark">*</span></span>
+              <div class="field-label-bar">
+                <span>日期 <span class="required-mark">*</span></span>
+                <span class="date-quick-links">
+                  <button type="button" class="mini-chip" data-date-offset="0">今天</button>
+                  <button type="button" class="mini-chip" data-date-offset="-1">昨天</button>
+                </span>
+              </div>
               <input name="occurredOn" type="date" required>
+              <span class="field-error" data-entry-error="occurredOn" hidden></span>
             </label>
             <label class="field">
               <span>时间 <span class="field-optional">选填</span></span>

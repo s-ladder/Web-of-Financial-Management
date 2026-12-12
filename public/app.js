@@ -52,16 +52,42 @@ const state = {
   trendMode: 'month',
   filter: 'all',
   search: '',
+  sortKey: 'occurredOn',
+  sortDir: 'desc',
   records: [],
   dashboard: null,
   editing: null,
   kind: 'expense',
   recordRequest: 0,
   overviewRequest: 0,
+  loadingCount: 0,
 };
 const profileLabels = { student: '学生账本', employee: '上班族账本', family: '家庭账本' };
 
 initThemeStudio();
+
+function setButtonLoading(button, loading) {
+  if (!button) return;
+  button.disabled = loading;
+  button.classList.toggle('is-loading', loading);
+}
+
+function setTopbarLoading(active) {
+  state.loadingCount = Math.max(0, state.loadingCount + (active ? 1 : -1));
+  const bar = query('#topbar-progress');
+  if (bar) bar.classList.toggle('is-loading', state.loadingCount > 0);
+}
+
+function hideBootLoader() {
+  const loader = query('#boot-loader');
+  if (loader) loader.hidden = true;
+}
+
+function offsetDate(days) {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
 
 function scoped(path) {
   const [base, queryString = ''] = path.split('?');
@@ -106,14 +132,48 @@ function toast(message, kind = 'success') {
   const element = document.createElement('div');
   element.className = 'toast';
   element.dataset.kind = kind;
-  element.textContent = message;
+  const text = document.createElement('span');
+  text.textContent = message;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'icon-button toast-close';
+  close.setAttribute('aria-label', '关闭提示');
+  close.append(icon('close'));
+  let dismissed = false;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    element.classList.add('is-leaving');
+    window.setTimeout(() => element.remove(), 170);
+  };
+  close.addEventListener('click', dismiss);
+  element.append(text, close);
   query('#toast-region').append(element);
-  window.setTimeout(() => element.remove(), 3300);
+  window.setTimeout(dismiss, 3600);
 }
 
 function errorMessage(target, message = '') {
   target.textContent = message;
   target.hidden = !message;
+}
+
+function setFieldError(form, selector, fieldName, message = '') {
+  const errEl = query(selector, form);
+  if (!errEl) return;
+  const field = errEl.closest('.field');
+  errEl.textContent = message;
+  errEl.hidden = !message;
+  if (field) field.classList.toggle('has-error', Boolean(message));
+}
+
+function clearFormErrors(form, attrName) {
+  all(`[${attrName}]`).forEach((el) => {
+    if (form.contains(el)) {
+      el.textContent = '';
+      el.hidden = true;
+      el.closest('.field')?.classList.remove('has-error');
+    }
+  });
 }
 
 function confirmAction(message, { title = '确认操作', confirmText = '确定', danger = false } = {}) {
@@ -190,10 +250,12 @@ function setAuthMode(registering) {
   password.autocomplete = registering ? 'new-password' : 'current-password';
   password.placeholder = registering ? '至少 8 位，含字母和数字' : '输入登录密码';
   password.value = '';
+  clearFormErrors(form, 'data-field-error');
   errorMessage(query('#auth-error'));
 }
 
 function showAuth() {
+  hideBootLoader();
   state.user = null;
   state.isGuest = false;
   state.household = null;
@@ -208,6 +270,7 @@ function showAuth() {
 }
 
 async function enterWorkspace(user, household = undefined) {
+  hideBootLoader();
   state.user = user;
   state.isGuest = Boolean(user.isGuest);
   state.profileType = user.profileType ?? 'student';
@@ -308,6 +371,30 @@ function clearWorkspaceData() {
   });
 }
 
+function syncContextBanner() {
+  const banner = query('#context-banner');
+  const text = query('#context-banner-text');
+  const action = query('#context-banner-action');
+  if (state.ledgerScope === 'member' && state.memberView) {
+    banner.hidden = false;
+    banner.dataset.tone = 'info';
+    text.textContent = `正在以只读模式查看「${state.memberView.name}」的个人账本（支持浏览与导出 CSV）`;
+    action.hidden = false;
+    action.textContent = '返回个人账本';
+    action.dataset.bannerAction = 'return-personal';
+  } else if (state.isGuest) {
+    banner.hidden = false;
+    banner.dataset.tone = 'warning';
+    text.textContent = '当前为游客体验模式 · 数据保存在当前临时会话中，建议注册或及时导出 CSV 备份';
+    action.hidden = false;
+    action.textContent = '导出 CSV';
+    action.dataset.bannerAction = 'export-csv';
+  } else {
+    banner.hidden = true;
+    action.hidden = true;
+  }
+}
+
 function syncLedgerUi() {
   const readOnly = state.ledgerScope === 'member';
   query('#quick-add').hidden = readOnly;
@@ -321,6 +408,7 @@ function syncLedgerUi() {
     button.classList.toggle('is-active', selected);
     button.setAttribute('aria-pressed', String(selected));
   });
+  syncContextBanner();
 }
 
 const numberAnimHandles = new WeakMap();
@@ -357,8 +445,31 @@ function animateCurrency(element, targetCents, { signed = false } = {}) {
   numberAnimHandles.set(element, window.requestAnimationFrame(step));
 }
 
+function showWorkspaceSkeletons() {
+  for (const selector of ['#stat-expenses', '#stat-income', '#stat-balance']) {
+    const el = query(selector);
+    el.classList.add('is-skeleton');
+    el.textContent = '¥0,000.00';
+  }
+  const makeSkeleton = (lines = 3, tall = false) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'skeleton-stack';
+    for (let i = 0; i < lines; i += 1) {
+      const line = document.createElement('div');
+      line.className = `skeleton-line${tall && i === 0 ? ' is-tall' : ''}${i === lines - 1 ? ' is-short' : ''}`;
+      wrap.append(line);
+    }
+    return wrap;
+  };
+  query('#trend-chart').replaceChildren(makeSkeleton(3, true));
+  query('#category-list').replaceChildren(makeSkeleton(4));
+  query('#recent-list').replaceChildren(makeSkeleton(3));
+}
+
 async function refreshOverview() {
   const requestId = ++state.overviewRequest;
+  setTopbarLoading(true);
+  if (!state.dashboard) showWorkspaceSkeletons();
   try {
     const [dashboard] = await Promise.all([
       api(scoped(`/api/dashboard?month=${encodeURIComponent(state.month)}`)),
@@ -366,6 +477,9 @@ async function refreshOverview() {
     ]);
     if (requestId !== state.overviewRequest) return;
     state.dashboard = dashboard;
+    for (const selector of ['#stat-expenses', '#stat-income', '#stat-balance']) {
+      query(selector).classList.remove('is-skeleton');
+    }
     animateCurrency(query('#stat-expenses'), dashboard.summary.expenses);
     animateCurrency(query('#stat-income'), dashboard.summary.income);
     const balance = query('#stat-balance');
@@ -381,6 +495,8 @@ async function refreshOverview() {
   } catch (error) {
     if (error.message === '请先登录。') showAuth();
     else toast(error.message, 'error');
+  } finally {
+    setTopbarLoading(false);
   }
 }
 
@@ -435,23 +551,62 @@ function renderTrend(dashboard) {
   }
   const x = (index) => points.length === 1 ? (left + right) / 2 : left + index * (right - left) / (points.length - 1);
   const y = (amount) => bottom - Number(amount) / maximum * (bottom - top);
+  const crosshair = svgElement('line', { x1: left, y1: top, x2: left, y2: bottom, class: 'trend-crosshair' });
+  svg.append(crosshair);
+
+  const pointEls = { expenses: [], income: [] };
   for (const [key, kind] of [['expenses', 'expense'], ['income', 'income']]) {
     const coords = points.map((item, index) => `${x(index)},${y(item[key])}`);
     if (points.length > 1) {
       const areaCoords = `${x(0)},${bottom} ${coords.join(' ')} ${x(points.length - 1)},${bottom}`;
       svg.append(svgElement('polygon', { points: areaCoords, class: `trend-area-${kind}` }));
     }
-    svg.append(svgElement('polyline', { points: coords.join(' '), class: `trend-line-${kind}` }));
+    svg.append(svgElement('polyline', { points: coords.join(' '), class: `trend-line-${kind} trend-line-animated` }));
     points.forEach((item, index) => {
       const point = svgElement('circle', { cx: x(index), cy: y(item[key]), r: 3.4, class: `trend-point-${kind}` });
-      const text = `${item.label} ${key === 'expenses' ? '支出' : '收入'} ${money(item[key])}`;
       const title = svgElement('title');
-      title.textContent = text;
+      title.textContent = `${item.label} ${key === 'expenses' ? '支出' : '收入'} ${money(item[key])}`;
       point.append(title);
-      attachChartTooltip(point, text);
+      pointEls[key].push(point);
       svg.append(point);
     });
   }
+
+  const colStep = points.length > 1 ? (right - left) / (points.length - 1) : (right - left);
+  points.forEach((item, index) => {
+    const cx = x(index);
+    const colStart = index === 0 ? left - 8 : cx - colStep / 2;
+    const colEnd = index === points.length - 1 ? right + 8 : cx + colStep / 2;
+    const hit = svgElement('rect', {
+      x: colStart,
+      y: top,
+      width: Math.max(8, colEnd - colStart),
+      height: bottom - top,
+      class: 'trend-hover-col',
+    });
+    const net = Number(item.income) - Number(item.expenses);
+    const netLabel = `${net < 0 ? '−' : net > 0 ? '+' : ''}${money(Math.abs(net))}`;
+    const summaryText = `${item.label}\n收入：${money(item.income)}\n支出：${money(item.expenses)}\n净额：${netLabel}`;
+    const activate = (event) => {
+      crosshair.setAttribute('x1', String(cx));
+      crosshair.setAttribute('x2', String(cx));
+      crosshair.classList.add('is-visible');
+      pointEls.expenses[index]?.classList.add('is-active');
+      pointEls.income[index]?.classList.add('is-active');
+      showChartTooltip(event, summaryText);
+    };
+    const deactivate = () => {
+      crosshair.classList.remove('is-visible');
+      pointEls.expenses[index]?.classList.remove('is-active');
+      pointEls.income[index]?.classList.remove('is-active');
+      hideChartTooltip();
+    };
+    hit.addEventListener('mouseenter', activate);
+    hit.addEventListener('mousemove', activate);
+    hit.addEventListener('mouseleave', deactivate);
+    svg.append(hit);
+  });
+
   const labelInterval = isDaily && points.length > 12 ? 5 : 1;
   points.forEach((item, index) => {
     if (index % labelInterval !== 0 && index !== points.length - 1) return;
@@ -593,8 +748,10 @@ function renderDailyAnalysis(days) {
   days.forEach((item, index) => {
     const center = left + step * (index + 0.5);
     const height = item.expenses ? Math.max(3, item.expenses / maximum * (bottom - top)) : 0;
+    const text = `${item.date}\n支出：${money(item.expenses)} · ${item.count} 笔`;
+    let bar = null;
     if (height > 0) {
-      const bar = svgElement('rect', {
+      bar = svgElement('rect', {
         x: center - barWidth / 2,
         y: bottom - height,
         width: barWidth,
@@ -602,13 +759,28 @@ function renderDailyAnalysis(days) {
         rx: 2.5,
         class: 'daily-analysis-bar',
       });
-      const text = `${item.date} 支出 ${money(item.expenses)} · ${item.count} 笔`;
       const title = svgElement('title');
       title.textContent = text;
       bar.append(title);
-      attachChartTooltip(bar, text);
       svg.append(bar);
     }
+    const hit = svgElement('rect', {
+      x: left + step * index,
+      y: top,
+      width: step,
+      height: bottom - top,
+      class: 'trend-hover-col',
+    });
+    hit.addEventListener('mouseenter', (event) => {
+      if (bar) bar.style.opacity = '1';
+      showChartTooltip(event, text);
+    });
+    hit.addEventListener('mousemove', (event) => showChartTooltip(event, text));
+    hit.addEventListener('mouseleave', () => {
+      if (bar) bar.style.opacity = '';
+      hideChartTooltip();
+    });
+    svg.append(hit);
     if (index % 5 === 0 || index === days.length - 1) {
       const label = svgElement('text', { x: center, y: 196, 'text-anchor': 'middle', class: 'trend-axis-label' });
       label.textContent = String(item.day);
@@ -794,21 +966,43 @@ function renderRecent(items) {
   }
 }
 
-async function loadRecords() {
-  const requestId = ++state.recordRequest;
-  const params = new URLSearchParams({ month: state.month });
-  params.set('scope', state.ledgerScope);
-  if (state.ledgerScope === 'member' && state.memberView) params.set('memberId', state.memberView.id);
-  if (state.filter !== 'all') params.set('kind', state.filter);
-  if (state.search) params.set('q', state.search);
-  const result = await api(`/api/transactions?${params}`);
-  if (requestId !== state.recordRequest) return result;
-  state.records = result.transactions;
-  query('#record-count').textContent = `共 ${state.records.length} 条记录`;
-  query('#nav-count').textContent = `${state.records.length}`;
+function sortedRecords(records) {
+  const factor = state.sortDir === 'asc' ? 1 : -1;
+  return [...records].sort((a, b) => {
+    if (state.sortKey === 'amount') {
+      return (a.amount - b.amount) * factor || (b.id - a.id);
+    }
+    if (state.sortKey === 'category') {
+      return a.category.localeCompare(b.category, 'zh-CN') * factor || b.occurredOn.localeCompare(a.occurredOn);
+    }
+    const dateDiff = a.occurredOn.localeCompare(b.occurredOn) * factor;
+    if (dateDiff !== 0) return dateDiff;
+    const timeA = a.detailTime || '';
+    const timeB = b.detailTime || '';
+    if (timeA !== timeB) return timeA.localeCompare(timeB) * factor;
+    return (a.id - b.id) * factor;
+  });
+}
+
+function updateSortIndicators() {
+  all('.sort-btn').forEach((button) => {
+    const active = button.dataset.sort === state.sortKey;
+    button.classList.toggle('is-active', active);
+    const useEl = query('use', button);
+    if (useEl) {
+      useEl.setAttribute('href', active ? (state.sortDir === 'asc' ? '#i-arrow-up' : '#i-arrow-down') : '#i-sort');
+    }
+  });
+}
+
+function renderRecordsTable() {
+  const ordered = sortedRecords(state.records);
+  query('#record-count').textContent = `共 ${ordered.length} 条记录`;
+  query('#nav-count').textContent = `${ordered.length}`;
+  updateSortIndicators();
   const body = query('#records-body');
   body.replaceChildren();
-  for (const item of state.records) {
+  for (const item of ordered) {
     const row = document.createElement('tr');
     row.dataset.kind = item.kind;
     const categoryCell = document.createElement('td');
@@ -868,9 +1062,33 @@ async function loadRecords() {
     row.append(categoryCell, projectCell, date, amountCell, actionCell);
     body.append(row);
   }
-  query('.records-table').hidden = !state.records.length;
-  query('#records-empty').hidden = Boolean(state.records.length);
-  return result;
+  query('.records-table').hidden = !ordered.length;
+  query('#records-empty').hidden = Boolean(ordered.length);
+}
+
+async function loadRecords() {
+  const requestId = ++state.recordRequest;
+  setTopbarLoading(true);
+  const params = new URLSearchParams({ month: state.month });
+  params.set('scope', state.ledgerScope);
+  if (state.ledgerScope === 'member' && state.memberView) params.set('memberId', state.memberView.id);
+  if (state.filter !== 'all') params.set('kind', state.filter);
+  if (state.search) params.set('q', state.search);
+  try {
+    const result = await api(`/api/transactions?${params}`);
+    if (requestId !== state.recordRequest) return result;
+    state.records = result.transactions;
+    renderRecordsTable();
+    return result;
+  } finally {
+    setTopbarLoading(false);
+  }
+}
+
+function syncEntryCategoryChips(selectedValue) {
+  all('.quick-chip', query('#entry-category-chips')).forEach((chip) => {
+    chip.classList.toggle('is-active', chip.dataset.categoryChip === selectedValue);
+  });
 }
 
 function fillEntryCategories(kind, selected = '') {
@@ -884,7 +1102,19 @@ function fillEntryCategories(kind, selected = '') {
     option.textContent = value;
     select.append(option);
   });
-  if (selected && categories.includes(selected)) select.value = selected;
+  const activeValue = selected && categories.includes(selected) ? selected : categories[0];
+  select.value = activeValue;
+
+  const chipsRoot = query('#entry-category-chips');
+  chipsRoot.replaceChildren();
+  categories.slice(0, 6).forEach((value) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `quick-chip${value === activeValue ? ' is-active' : ''}`;
+    chip.dataset.categoryChip = value;
+    chip.textContent = value;
+    chipsRoot.append(chip);
+  });
 }
 
 function setEntryKind(kind, selected = '') {
@@ -897,11 +1127,14 @@ function openEntry(item = null) {
   state.editing = item?.id ?? null;
   const form = query('#entry-form');
   form.reset();
+  clearFormErrors(form, 'data-entry-error');
   setEntryKind(item?.kind ?? 'expense', item?.category ?? '');
   query('#entry-title').textContent = item ? '编辑记录' : '记一笔';
   query('span', query('#entry-submit')).textContent = item ? '保存修改' : '保存记录';
   query('[name="amount"]').value = item ? (item.amount / 100).toFixed(2) : '';
-  query('[name="category"]').value = item?.category ?? state.categories[state.kind][0];
+  const initialCategory = item?.category ?? state.categories[state.kind][0];
+  query('[name="category"]').value = initialCategory;
+  syncEntryCategoryChips(initialCategory);
   query('[name="occurredOn"]').value = item?.occurredOn ?? today();
   query('[name="detailTime"]').value = item?.detailTime ?? '';
   query('[name="location"]').value = item?.location ?? (!item && state.profileType === 'student' ? '学校' : '');
@@ -912,12 +1145,28 @@ function openEntry(item = null) {
   window.setTimeout(() => query('[name="amount"]').focus(), 40);
 }
 
+function validateEntryForm(form) {
+  clearFormErrors(form, 'data-entry-error');
+  let valid = true;
+  const amount = Number(query('[name="amount"]', form).value);
+  if (!Number.isFinite(amount) || amount < 0.01 || amount > 100000000) {
+    setFieldError(form, '[data-entry-error="amount"]', 'amount', '请输入 0.01 到 1 亿元之间的有效金额');
+    valid = false;
+  }
+  const occurredOn = query('[name="occurredOn"]', form).value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(occurredOn)) {
+    setFieldError(form, '[data-entry-error="occurredOn"]', 'occurredOn', '请选择有效日期');
+    valid = false;
+  }
+  return valid;
+}
+
 async function saveEntry(event) {
   event.preventDefault();
   const form = event.currentTarget;
-  if (!form.reportValidity()) return;
+  if (!validateEntryForm(form)) return;
   const submit = query('#entry-submit');
-  submit.disabled = true;
+  setButtonLoading(submit, true);
   errorMessage(query('#entry-error'));
   const payload = Object.fromEntries(new FormData(form));
   payload.kind = state.kind;
@@ -935,11 +1184,13 @@ async function saveEntry(event) {
   } catch (error) {
     errorMessage(query('#entry-error'), error.message);
   } finally {
-    submit.disabled = false;
+    setButtonLoading(submit, false);
   }
 }
 
 async function exportCsv() {
+  const button = query('#export-button');
+  setButtonLoading(button, true);
   try {
     const response = await fetch(scoped('/api/export.csv'), { credentials: 'same-origin' });
     if (!response.ok) {
@@ -955,10 +1206,14 @@ async function exportCsv() {
     toast('CSV 文件已导出。');
   } catch (error) {
     toast(error.message, 'error');
+  } finally {
+    setButtonLoading(button, false);
   }
 }
 
 async function importCsv(file) {
+  const button = query('#import-button');
+  setButtonLoading(button, true);
   try {
     if (file.size > 2 * 1024 * 1024) throw new Error('CSV 文件不能超过 2 MB。');
     const result = await api(scoped('/api/import.csv'), {
@@ -971,6 +1226,7 @@ async function importCsv(file) {
   } catch (error) {
     toast(error.message, 'error');
   } finally {
+    setButtonLoading(button, false);
     query('#import-file').value = '';
   }
 }
@@ -1029,6 +1285,13 @@ function setMonth(value) {
   query('#analysis-month').value = value;
   query('#records-month').value = value;
   refreshOverview();
+}
+
+function stepMonth(delta) {
+  const [year, month] = state.month.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1 + delta, 1));
+  const next = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+  setMonth(next);
 }
 
 async function switchLedgerScope(scope) {
@@ -1204,19 +1467,30 @@ function renderThemeStudio(cfg = getThemeConfig()) {
     card.className = `preset-card${cfg.preset === preset.id ? ' is-active' : ''}`;
     card.dataset.presetId = preset.id;
 
+    const thumb = document.createElement('div');
+    thumb.className = 'preset-thumb';
+    thumb.dataset.p = preset.id;
+    const nav = document.createElement('span');
+    nav.className = 'preset-thumb-nav';
+    const main = document.createElement('span');
+    main.className = 'preset-thumb-main';
+    const bar = document.createElement('span');
+    bar.className = 'preset-thumb-bar';
+    const cards = document.createElement('span');
+    cards.className = 'preset-thumb-cards';
+    cards.append(document.createElement('span'), document.createElement('span'));
+    main.append(bar, cards);
+    thumb.append(nav, main);
+
     const top = document.createElement('div');
     top.className = 'preset-card-top';
     const title = document.createElement('strong');
     title.textContent = preset.name;
-    const preview = document.createElement('span');
-    preview.className = 'preset-preview';
-    preview.dataset.p = preset.id;
-    preview.append(document.createElement('i'), document.createElement('i'));
-    top.append(title, preview);
+    top.append(title);
 
     const desc = document.createElement('p');
     desc.textContent = preset.desc;
-    card.append(top, desc);
+    card.append(thumb, top, desc);
     presetGrid.append(card);
   }
 
@@ -1370,9 +1644,46 @@ function bindThemeStudio() {
   });
 }
 
+function validateAuthForm(form) {
+  clearFormErrors(form, 'data-field-error');
+  const registering = form.dataset.mode === 'register';
+  let valid = true;
+  if (registering) {
+    const name = query('[name="name"]', form).value.trim();
+    if (name.length < 2 || name.length > 32) {
+      setFieldError(form, '[data-field-error="name"]', 'name', '昵称需为 2 到 32 个字符');
+      valid = false;
+    }
+  }
+  const email = query('[name="email"]', form).value.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    setFieldError(form, '[data-field-error="email"]', 'email', '请输入有效的邮箱地址');
+    valid = false;
+  }
+  const password = query('[name="password"]', form).value;
+  if (registering ? !/^(?=.*[A-Za-z])(?=.*\d).{8,72}$/.test(password) : (password.length < 8 || password.length > 72)) {
+    setFieldError(form, '[data-field-error="password"]', 'password', registering ? '密码需为 8 到 72 位，且同时包含字母和数字' : '请输入 8 到 72 位密码');
+    valid = false;
+  }
+  return valid;
+}
+
 function bindEvents() {
   all('[data-theme-toggle]').forEach((button) => button.addEventListener('click', toggleAppearanceQuick));
   bindThemeStudio();
+
+  const pwToggle = query('#password-toggle');
+  if (pwToggle) {
+    pwToggle.addEventListener('click', () => {
+      const input = query('#auth-form [name="password"]');
+      const nextVisible = input.type === 'password';
+      input.type = nextVisible ? 'text' : 'password';
+      pwToggle.dataset.visible = String(nextVisible);
+      pwToggle.setAttribute('aria-label', nextVisible ? '隐藏密码' : '显示密码');
+      pwToggle.title = nextVisible ? '隐藏密码' : '显示密码';
+    });
+  }
+
   all('[data-auth-mode]').forEach((button) => {
     button.addEventListener('click', () => setAuthMode(button.dataset.authMode === 'register'));
   });
@@ -1380,9 +1691,9 @@ function bindEvents() {
   query('#auth-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
-    if (!form.reportValidity()) return;
+    if (!validateAuthForm(form)) return;
     const submit = query('#auth-submit');
-    submit.disabled = true;
+    setButtonLoading(submit, true);
     errorMessage(query('#auth-error'));
     try {
       const endpoint = form.dataset.mode === 'register' ? '/api/auth/register' : '/api/auth/login';
@@ -1395,24 +1706,26 @@ function bindEvents() {
     } catch (error) {
       errorMessage(query('#auth-error'), error.message);
     } finally {
-      submit.disabled = false;
+      setButtonLoading(submit, false);
     }
   });
 
   query('#demo-login').addEventListener('click', async (event) => {
-    event.currentTarget.disabled = true;
+    const button = event.currentTarget;
+    setButtonLoading(button, true);
     try {
       const result = await api('/api/auth/demo', { method: 'POST' });
       await enterWorkspace(result.user);
     } catch (error) {
       errorMessage(query('#auth-error'), error.message);
     } finally {
-      event.currentTarget.disabled = false;
+      setButtonLoading(button, false);
     }
   });
 
   query('#guest-login').addEventListener('click', async (event) => {
-    event.currentTarget.disabled = true;
+    const button = event.currentTarget;
+    setButtonLoading(button, true);
     errorMessage(query('#auth-error'));
     try {
       const result = await api('/api/auth/guest', { method: 'POST' });
@@ -1421,8 +1734,14 @@ function bindEvents() {
     } catch (error) {
       errorMessage(query('#auth-error'), error.message);
     } finally {
-      event.currentTarget.disabled = false;
+      setButtonLoading(button, false);
     }
+  });
+
+  query('#context-banner-action').addEventListener('click', (event) => {
+    const action = event.currentTarget.dataset.bannerAction;
+    if (action === 'return-personal') switchLedgerScope('personal');
+    else if (action === 'export-csv') exportCsv();
   });
 
   query('#logout-button').addEventListener('click', handleLogout);
@@ -1549,6 +1868,20 @@ function bindEvents() {
     if (state.dashboard) renderTrend(state.dashboard);
   }));
   query('#entry-form').addEventListener('submit', saveEntry);
+  query('#entry-category-chips').addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-category-chip]');
+    if (!chip) return;
+    query('#entry-form [name="category"]').value = chip.dataset.categoryChip;
+    syncEntryCategoryChips(chip.dataset.categoryChip);
+  });
+  query('#entry-form [name="category"]').addEventListener('change', (event) => {
+    syncEntryCategoryChips(event.currentTarget.value);
+  });
+  all('[data-date-offset]').forEach((button) => {
+    button.addEventListener('click', () => {
+      query('#entry-form [name="occurredOn"]').value = offsetDate(Number(button.dataset.dateOffset));
+    });
+  });
   query('#entry-dialog').addEventListener('click', (event) => {
     if (event.target === event.currentTarget) event.currentTarget.close();
   });
@@ -1557,6 +1890,24 @@ function bindEvents() {
   query('#overview-month').addEventListener('change', (event) => setMonth(event.currentTarget.value));
   query('#analysis-month').addEventListener('change', (event) => setMonth(event.currentTarget.value));
   query('#records-month').addEventListener('change', (event) => setMonth(event.currentTarget.value));
+  all('[data-month-step]').forEach((button) => {
+    button.addEventListener('click', () => stepMonth(Number(button.dataset.monthStep)));
+  });
+  all('[data-month-today]').forEach((button) => {
+    button.addEventListener('click', () => setMonth(currentMonth()));
+  });
+  all('.sort-btn').forEach((button) => {
+    button.addEventListener('click', () => {
+      const key = button.dataset.sort;
+      if (state.sortKey === key) {
+        state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc';
+      } else {
+        state.sortKey = key;
+        state.sortDir = key === 'category' ? 'asc' : 'desc';
+      }
+      renderRecordsTable();
+    });
+  });
   all('.filter-tab').forEach((button) => button.addEventListener('click', () => {
     state.filter = button.dataset.filter;
     all('.filter-tab').forEach((tab) => tab.classList.toggle('is-selected', tab === button));
@@ -1607,6 +1958,12 @@ function bindEvents() {
 
 async function start() {
   bindEvents();
+  const coldStartTimer = window.setTimeout(() => {
+    const label = query('#boot-loader-text');
+    if (label && !query('#boot-loader')?.hidden) {
+      label.textContent = '服务正在唤醒，请稍候…';
+    }
+  }, 3000);
   try {
     const config = await api('/api/config');
     state.demo = Boolean(config.demoMode);
@@ -1619,6 +1976,9 @@ async function start() {
   } catch {
     showAuth();
     errorMessage(query('#auth-error'), '暂时无法连接记账服务，请确认服务器正在运行。');
+  } finally {
+    window.clearTimeout(coldStartTimer);
+    hideBootLoader();
   }
 }
 
