@@ -23,6 +23,7 @@ async function launch(t, options = {}) {
   };
   t.after(close);
   return {
+    app,
     cookie: () => cookie,
     setCookie(value) { cookie = value; },
     close,
@@ -503,4 +504,183 @@ test('existing SQLite ledgers gain profile and household fields without losing r
     'SELECT project, detail_time AS "detailTime", location, content FROM transactions WHERE id = ?', 1,
   );
   assert.deepEqual({ ...addedFields }, { project: '保留的旧记录', detailTime: null, location: null, content: null });
+});
+
+test('access requests can be canceled or revoked and audit logs capture actions', async (t) => {
+  const server = await launch(t);
+  const owner = await register(server, '户主林', 'audit-owner@example.com', 'family');
+  const member = await register(server, '成员陈', 'audit-member@example.com', 'student');
+
+  const created = await server.request('/api/household', {
+    cookie: owner,
+    method: 'POST',
+    body: { name: '审计家庭组' },
+  });
+  assert.equal(created.response.status, 201);
+  const inviteCode = created.payload.household.inviteCode;
+
+  await server.request('/api/household/join', {
+    cookie: member,
+    method: 'POST',
+    body: { inviteCode },
+  });
+  const memberList = (await server.request('/api/household', { cookie: member })).payload.household.members;
+  const ownerId = memberList.find((item) => item.name === '户主林').id;
+
+  // Member sends request then cancels while pending
+  const req1 = await server.request('/api/household/access-requests', {
+    cookie: member,
+    method: 'POST',
+    body: { targetUserId: ownerId },
+  });
+  assert.equal(req1.response.status, 201);
+  const pendingReqId = req1.payload.household.members.find((item) => item.id === ownerId).access.outgoing.id;
+
+  const canceled = await server.request(`/api/household/access-requests/${pendingReqId}`, {
+    cookie: member,
+    method: 'DELETE',
+  });
+  assert.equal(canceled.response.status, 200);
+  assert.equal(canceled.payload.household.members.find((item) => item.id === ownerId).access.outgoing, null);
+
+  // Member re-requests, owner approves, member views ledger, then owner revokes
+  await server.request('/api/household/access-requests', {
+    cookie: member,
+    method: 'POST',
+    body: { targetUserId: ownerId },
+  });
+  const ownerHousehold = (await server.request('/api/household', { cookie: owner })).payload.household;
+  const incomingId = ownerHousehold.accessRequests.incoming.find((item) => item.status === 'pending').id;
+
+  const approved = await server.request(`/api/household/access-requests/${incomingId}`, {
+    cookie: owner,
+    method: 'PATCH',
+    body: { action: 'approve' },
+  });
+  assert.equal(approved.response.status, 200);
+
+  const memberViewRes = await server.request(`/api/dashboard?month=${localDate().slice(0, 7)}&scope=member&memberId=${ownerId}`, {
+    cookie: member,
+  });
+  assert.equal(memberViewRes.response.status, 200);
+
+  // Requester cannot delete already approved request, target can revoke
+  const nonTargetDelete = await server.request(`/api/household/access-requests/${incomingId}`, {
+    cookie: member,
+    method: 'DELETE',
+  });
+  assert.equal(nonTargetDelete.response.status, 403);
+
+  const revoked = await server.request(`/api/household/access-requests/${incomingId}`, {
+    cookie: owner,
+    method: 'DELETE',
+  });
+  assert.equal(revoked.response.status, 200);
+
+  const afterRevokeView = await server.request(`/api/dashboard?month=${localDate().slice(0, 7)}&scope=member&memberId=${ownerId}`, {
+    cookie: member,
+  });
+  assert.equal(afterRevokeView.response.status, 403);
+
+  const auditActions = revoked.payload.household.auditLogs.map((log) => log.action);
+  assert.ok(auditActions.includes('household.create'));
+  assert.ok(auditActions.includes('household.join'));
+  assert.ok(auditActions.includes('access.cancel'));
+  assert.ok(auditActions.includes('access.approve'));
+  assert.ok(auditActions.includes('member.ledger_view'));
+  assert.ok(auditActions.includes('access.revoke'));
+});
+
+test('stale inactive guests are cleaned up while recent guests remain intact', async (t) => {
+  const server = await launch(t);
+  const g1 = await server.request('/api/auth/guest', { method: 'POST' });
+  assert.equal(g1.response.status, 201);
+  const g1Id = g1.payload.user.id;
+  const g2 = await server.request('/api/auth/guest', { method: 'POST' });
+  assert.equal(g2.response.status, 201);
+  const g2Cookie = server.cookie();
+  const g2Id = g2.payload.user.id;
+
+  // Age g1 beyond retention and expire its session
+  await server.app.locals.database.run(
+    "UPDATE users SET created_at = '2020-01-01 00:00:00' WHERE id = ?",
+    g1Id,
+  );
+  await server.app.locals.database.run(
+    'UPDATE sessions SET expires_at = ? WHERE user_id = ?',
+    Date.now() - 1000,
+    g1Id,
+  );
+
+  const removed = await server.app.locals.cleanupStaleGuests({ force: true, retentionMs: 7 * 24 * 60 * 60 * 1000 });
+  assert.equal(removed, 1);
+
+  const staleRow = await server.app.locals.database.get('SELECT id FROM users WHERE id = ?', g1Id);
+  assert.equal(staleRow, undefined);
+
+  const freshSession = await server.request('/api/session', { cookie: g2Cookie });
+  assert.equal(freshSession.response.status, 200);
+  assert.equal(freshSession.payload.user.id, g2Id);
+});
+
+test('csrf origin check, health endpoint, and account management flows work end-to-end', async (t) => {
+  const server = await launch(t);
+  const health = await server.request('/api/health');
+  assert.equal(health.response.status, 200);
+  assert.equal(health.payload.ok, true);
+
+  const userCookie = await register(server, '测试用户', 'account-flow@example.com', 'student');
+
+  // Cross-origin POST should be rejected with 403
+  const csrfRes = await server.request('/api/transactions', {
+    cookie: userCookie,
+    method: 'POST',
+    headers: { Origin: 'https://evil.example' },
+    body: {
+      kind: 'expense',
+      amount: 10,
+      category: '餐饮',
+      occurredOn: localDate(),
+    },
+  });
+  assert.equal(csrfRes.response.status, 403);
+
+  // Profile & template update
+  const profRes = await server.request('/api/account/profile', {
+    cookie: userCookie,
+    method: 'PATCH',
+    body: { name: '新昵称', profileType: 'employee' },
+  });
+  assert.equal(profRes.response.status, 200);
+  assert.equal(profRes.payload.user.name, '新昵称');
+  assert.equal(profRes.payload.user.profileType, 'employee');
+
+  // Password change invalidates old sessions and allows login with new password
+  const pwRes = await server.request('/api/account/password', {
+    cookie: userCookie,
+    method: 'POST',
+    body: { currentPassword: 'Fencun2026!', newPassword: 'NewPass2026!' },
+  });
+  assert.equal(pwRes.response.status, 200);
+
+  const loginRes = await server.request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'account-flow@example.com', password: 'NewPass2026!' },
+  });
+  assert.equal(loginRes.response.status, 200);
+  const newCookie = server.cookie();
+
+  // Delete account permanently
+  const delRes = await server.request('/api/account', {
+    cookie: newCookie,
+    method: 'DELETE',
+    body: { password: 'NewPass2026!' },
+  });
+  assert.equal(delRes.response.status, 204);
+
+  const loginAfterDelete = await server.request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'account-flow@example.com', password: 'NewPass2026!' },
+  });
+  assert.equal(loginAfterDelete.response.status, 401);
 });

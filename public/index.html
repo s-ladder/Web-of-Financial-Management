@@ -88,6 +88,7 @@
       <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 5.6A9.8 9.8 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3.3 4.3M6.7 6.8C4 8.7 2.5 12 2.5 12s3.5 6.5 9.5 6.5c1.6 0 3-.4 4.3-1"/></symbol>
       <symbol id="i-sort" viewBox="0 0 24 24"><path d="m8 9 4-4 4 4M8 15l4 4 4-4"/></symbol>
       <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.72 0-1.25.4-1.51 1Z"/></symbol>
     </svg>
 
     <main id="app" class="app-shell">
@@ -314,9 +315,14 @@
                 <span id="account-email">demo@fencun.local</span>
                 <small id="account-profile">学生账本</small>
               </span>
-              <button id="logout-button" class="icon-button logout-button" type="button" aria-label="退出登录" title="退出登录">
-                <svg class="icon"><use href="#i-logout"/></svg>
-              </button>
+              <div class="sidebar-account-actions">
+                <button id="account-settings-btn" class="icon-button" type="button" aria-label="账户与安全设置" title="账户与安全设置">
+                  <svg class="icon"><use href="#i-settings"/></svg>
+                </button>
+                <button id="logout-button" class="icon-button logout-button" type="button" aria-label="退出登录" title="退出登录">
+                  <svg class="icon"><use href="#i-logout"/></svg>
+                </button>
+              </div>
             </div>
           </div>
         </aside>
@@ -347,6 +353,9 @@
               <button class="icon-button mobile-only-action" type="button" data-theme-toggle aria-label="切换深色模式" title="切换深色模式">
                 <svg class="icon theme-icon-sun"><use href="#i-sun"/></svg>
                 <svg class="icon theme-icon-moon"><use href="#i-moon"/></svg>
+              </button>
+              <button id="mobile-account-btn" class="icon-button mobile-only-action" type="button" aria-label="账户设置" title="账户设置">
+                <svg class="icon"><use href="#i-settings"/></svg>
               </button>
               <button id="mobile-logout-button" class="icon-button mobile-only-action" type="button" aria-label="退出登录" title="退出登录">
                 <svg class="icon"><use href="#i-logout"/></svg>
@@ -738,9 +747,18 @@
                 <section id="household-access-panel" class="household-access-panel" hidden>
                   <div class="household-members-heading">
                     <h3>个人账本访问审批</h3>
-                    <span>批准后对方仅拥有只读与导出权限</span>
+                    <span>批准后对方仅拥有只读与导出权限，可随时撤销</span>
                   </div>
                   <div id="household-access-incoming" class="access-request-list"></div>
+                  <div id="household-access-approved" class="access-approved-list"></div>
+                </section>
+
+                <section id="household-audit-panel" class="household-audit-panel">
+                  <div class="household-members-heading">
+                    <h3>最近协作动态</h3>
+                    <span>保留家庭组协作、授权审批与只读查看审计记录</span>
+                  </div>
+                  <ul id="household-audit-list" class="audit-log-list"></ul>
                 </section>
               </section>
             </section>
@@ -956,6 +974,76 @@
           <div class="dialog-actions">
             <button id="theme-reset" class="button button-outline" type="button">恢复默认</button>
             <button id="theme-done" class="button button-primary" type="button">完成</button>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog id="account-dialog" class="account-dialog" aria-labelledby="account-dialog-title">
+        <div class="account-dialog-body">
+          <div class="dialog-header">
+            <div>
+              <h2 id="account-dialog-title">账户与安全设置</h2>
+              <p id="account-dialog-email" class="dialog-subtitle"></p>
+            </div>
+            <button id="account-dialog-close" class="icon-button" type="button" aria-label="关闭">
+              <svg class="icon"><use href="#i-close"/></svg>
+            </button>
+          </div>
+
+          <form id="account-profile-form" class="account-card-section" novalidate>
+            <h3>个人资料与分类模板</h3>
+            <div class="field-row">
+              <label class="field">
+                <span>昵称</span>
+                <input name="name" maxlength="40" required placeholder="输入你的昵称">
+              </label>
+              <label class="field">
+                <span>分类模板</span>
+                <select name="profileType">
+                  <option value="student">学生账本</option>
+                  <option value="employee">上班族账本</option>
+                  <option value="family">家庭账本</option>
+                </select>
+              </label>
+            </div>
+            <p class="form-error" id="account-profile-error" role="alert" hidden></p>
+            <div class="account-section-actions">
+              <button class="button button-primary" type="submit">保存资料</button>
+            </div>
+          </form>
+
+          <form id="account-password-form" class="account-card-section" novalidate>
+            <h3>修改登录密码</h3>
+            <div class="field-row">
+              <label class="field">
+                <span>当前密码</span>
+                <input name="currentPassword" type="password" autocomplete="current-password" required>
+              </label>
+              <label class="field">
+                <span>新密码</span>
+                <input name="newPassword" type="password" autocomplete="new-password" minlength="8" placeholder="至少 8 位，含字母与数字" required>
+              </label>
+            </div>
+            <p class="form-error" id="account-password-error" role="alert" hidden></p>
+            <div class="account-section-actions">
+              <button class="button button-outline" type="submit">更新密码</button>
+            </div>
+          </form>
+
+          <div class="account-card-section">
+            <h3>数据备份与注销</h3>
+            <p class="account-section-note">注销账户将永久删除你的个人账户、会话与个人账本流水，且无法恢复。</p>
+            <form id="account-delete-form" novalidate>
+              <label class="field">
+                <span>输入当前密码以确认永久注销</span>
+                <input name="password" type="password" autocomplete="current-password" required>
+              </label>
+              <p class="form-error" id="account-delete-error" role="alert" hidden></p>
+              <div class="account-section-actions account-danger-actions">
+                <button id="account-export-btn" class="button button-outline" type="button">导出 CSV 备份</button>
+                <button class="button button-outline button-danger-outline" type="submit">永久注销账户</button>
+              </div>
+            </form>
           </div>
         </div>
       </dialog>

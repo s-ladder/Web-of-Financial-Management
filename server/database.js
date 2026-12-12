@@ -83,7 +83,7 @@ function createPostgresAdapter(query, close, connect) {
     get: async (statement, ...params) => (await query(numbered(statement), params)).rows[0],
     all: async (statement, ...params) => (await query(numbered(statement), params)).rows,
     run: async (statement, ...params) => {
-      const returnsId = /^\s*INSERT\s+INTO\s+(?:users|transactions|households|ledger_access_requests)\b/i.test(statement) && !/\bRETURNING\b/i.test(statement);
+      const returnsId = /^\s*INSERT\s+INTO\s+(?:users|transactions|households|ledger_access_requests|audit_logs)\b/i.test(statement) && !/\bRETURNING\b/i.test(statement);
       const sql = numbered(returnsId ? `${statement} RETURNING id` : statement);
       const result = await query(sql, params);
       return {
@@ -183,11 +183,26 @@ const postgresSchema = `
   CREATE INDEX IF NOT EXISTS transactions_user_date ON transactions(user_id, occurred_on DESC, id DESC);
   CREATE INDEX IF NOT EXISTS transactions_user_category ON transactions(user_id, category);
   CREATE INDEX IF NOT EXISTS transactions_household_date ON transactions(household_id, occurred_on DESC, id DESC);
+  CREATE TABLE IF NOT EXISTS audit_logs (
+    id BIGSERIAL PRIMARY KEY,
+    household_id BIGINT REFERENCES households(id) ON DELETE CASCADE,
+    actor_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    actor_name TEXT NOT NULL DEFAULT '',
+    target_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS audit_logs_household_created ON audit_logs(household_id, id DESC);
+  CREATE INDEX IF NOT EXISTS audit_logs_target_created ON audit_logs(target_id, id DESC);
 `;
 
 export async function createDatabase(databasePath, { seedDemo = false, databaseUrl = process.env.DATABASE_URL } = {}) {
   if (databaseUrl) {
     const pool = new Pool({ connectionString: databaseUrl, max: 5, connectionTimeoutMillis: 10_000 });
+    pool.on('error', (error) => {
+      console.error('PostgreSQL pool error:', error?.message || error);
+    });
     const database = createPostgresAdapter((statement, params) => pool.query(statement, params), () => pool.end(), () => pool.connect());
     try {
       for (const statement of postgresSchema.split(';').map((item) => item.trim()).filter(Boolean)) {
@@ -274,6 +289,18 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
     );
     CREATE INDEX IF NOT EXISTS transactions_user_date ON transactions(user_id, occurred_on DESC, id DESC);
     CREATE INDEX IF NOT EXISTS transactions_user_category ON transactions(user_id, category);
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY,
+      household_id INTEGER REFERENCES households(id) ON DELETE CASCADE,
+      actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      actor_name TEXT NOT NULL DEFAULT '',
+      target_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      action TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS audit_logs_household_created ON audit_logs(household_id, id DESC);
+    CREATE INDEX IF NOT EXISTS audit_logs_target_created ON audit_logs(target_id, id DESC);
   `);
 
   const userColumns = connection.prepare('PRAGMA table_info(users)').all();

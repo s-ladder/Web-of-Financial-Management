@@ -307,6 +307,8 @@ async function enterWorkspace(user, household = undefined) {
       : '当前默认使用家庭分类模板，可与家庭成员共享记账。';
   query('#household-nav-link').hidden = state.isGuest;
   query('#mobile-household-tab').hidden = state.isGuest;
+  query('#account-settings-btn').hidden = state.isGuest;
+  query('#mobile-account-btn').hidden = state.isGuest;
   query('#household-ledger-tab').hidden = state.isGuest || !state.household;
   query('#member-ledger-tab').hidden = true;
   all('.ledger-tab').forEach((button) => {
@@ -494,7 +496,13 @@ async function refreshOverview() {
     renderAnalytics(dashboard);
   } catch (error) {
     if (error.message === '请先登录。') showAuth();
-    else toast(error.message, 'error');
+    else if (state.ledgerScope === 'member' && /无权|不在|过期|不存在/.test(error.message)) {
+      state.memberView = null;
+      state.ledgerScope = 'personal';
+      syncLedgerUi();
+      toast('成员账本访问权限已失效，已切回个人账本。', 'error');
+      await Promise.allSettled([refreshHousehold(), refreshOverview()]);
+    } else toast(error.message, 'error');
   } finally {
     setTopbarLoading(false);
   }
@@ -1246,7 +1254,13 @@ async function refreshRecords() {
     await loadRecords();
   } catch (error) {
     if (error.message === '请先登录。') showAuth();
-    else toast(error.message, 'error');
+    else if (state.ledgerScope === 'member' && /无权|不在|过期|不存在/.test(error.message)) {
+      state.memberView = null;
+      state.ledgerScope = 'personal';
+      syncLedgerUi();
+      toast('成员账本访问权限已失效，已切回个人账本。', 'error');
+      await refreshOverview();
+    } else toast(error.message, 'error');
   }
 }
 
@@ -1359,12 +1373,13 @@ async function refreshHousehold() {
         view.textContent = '查看账本';
         actions.append(view);
       } else if (member.access?.outgoing?.status === 'pending') {
-        const pending = document.createElement('button');
-        pending.className = 'button button-outline member-request';
-        pending.type = 'button';
-        pending.disabled = true;
-        pending.textContent = '等待同意';
-        actions.append(pending);
+        const cancel = document.createElement('button');
+        cancel.className = 'button button-outline member-cancel-request';
+        cancel.type = 'button';
+        cancel.dataset.userId = member.id;
+        cancel.dataset.requestId = member.access.outgoing.id;
+        cancel.textContent = '取消申请';
+        actions.append(cancel);
       } else {
         const request = document.createElement('button');
         request.className = 'button button-outline member-request';
@@ -1389,13 +1404,17 @@ async function refreshHousehold() {
   }
   const accessPanel = query('#household-access-panel');
   const incomingRoot = query('#household-access-incoming');
+  const approvedRoot = query('#household-access-approved');
   accessPanel.hidden = household.members.length < 2;
   incomingRoot.replaceChildren();
-  const pendingRequests = (household.accessRequests?.incoming ?? []).filter((request) => request.status === 'pending');
-  if (!pendingRequests.length) {
+  approvedRoot.replaceChildren();
+  const incomingRequests = household.accessRequests?.incoming ?? [];
+  const pendingRequests = incomingRequests.filter((request) => request.status === 'pending');
+  const approvedRequests = incomingRequests.filter((request) => request.status === 'approved');
+  if (!pendingRequests.length && !approvedRequests.length) {
     const empty = document.createElement('p');
     empty.className = 'access-request-empty';
-    empty.textContent = '暂无待处理的访问申请。点击成员右侧的“请求访问”可发起申请。';
+    empty.textContent = '暂无待处理或已生效的访问申请。点击成员右侧的“请求访问”可发起申请。';
     incomingRoot.append(empty);
   } else {
     pendingRequests.forEach((request) => {
@@ -1417,7 +1436,67 @@ async function refreshHousehold() {
       row.append(text, buttons);
       incomingRoot.append(row);
     });
+    approvedRequests.forEach((request) => {
+      const row = document.createElement('div');
+      row.className = 'access-request-row';
+      const text = document.createElement('span');
+      text.textContent = `${request.requesterName} 目前可只读查看你的个人账本`;
+      const revoke = document.createElement('button');
+      revoke.className = 'button button-outline button-danger-outline access-revoke';
+      revoke.type = 'button';
+      revoke.dataset.requestId = request.id;
+      revoke.dataset.requesterName = request.requesterName;
+      revoke.textContent = '撤销授权';
+      row.append(text, revoke);
+      approvedRoot.append(row);
+    });
   }
+  renderHouseholdAuditLogs(household.auditLogs ?? []);
+}
+
+const auditActionLabels = {
+  'household.create': '创建了家庭组',
+  'household.join': '加入了家庭组',
+  'household.leave': '退出了家庭组',
+  'household.invite_rotate': '更换了家庭邀请码',
+  'household.member_remove': '移除了家庭成员',
+  'household.tx_create': '新增了家庭账本记录',
+  'household.tx_update': '编辑了家庭账本记录',
+  'household.tx_delete': '删除了家庭账本记录',
+  'household.tx_import': '导入了家庭账本 CSV',
+  'access.request': '发起了个人账本访问申请',
+  'access.approve': '同意了个人账本访问申请',
+  'access.reject': '拒绝了个人账本访问申请',
+  'access.cancel': '取消了个人账本访问申请',
+  'access.revoke': '撤销了个人账本查看权限',
+  'member.ledger_view': '查看了成员只读账本',
+  'member.ledger_export': '导出了成员只读账本 CSV',
+};
+
+function renderHouseholdAuditLogs(logs) {
+  const root = query('#household-audit-list');
+  if (!root) return;
+  root.replaceChildren();
+  if (!logs.length) {
+    const empty = document.createElement('li');
+    empty.className = 'access-request-empty';
+    empty.textContent = '暂无协作与访问日志。';
+    root.append(empty);
+    return;
+  }
+  logs.forEach((item) => {
+    const row = document.createElement('li');
+    row.className = 'audit-log-row';
+    const text = document.createElement('span');
+    text.className = 'audit-log-text';
+    const label = auditActionLabels[item.action] ?? item.action;
+    text.textContent = `${item.actorName} ${label}${item.detail ? `（${item.detail}）` : ''}`;
+    const time = document.createElement('span');
+    time.className = 'audit-log-time';
+    time.textContent = String(item.createdAt || '').replace('T', ' ').slice(0, 16);
+    row.append(text, time);
+    root.append(row);
+  });
 }
 
 async function submitHouseholdForm(event, endpoint) {
@@ -1747,6 +1826,107 @@ function bindEvents() {
   query('#logout-button').addEventListener('click', handleLogout);
   query('#mobile-logout-button').addEventListener('click', handleLogout);
 
+  const openAccountDialog = () => {
+    if (!state.user || state.isGuest) return toast('游客模式暂不支持修改账户资料，请先注册登录。', 'error');
+    const dialog = query('#account-dialog');
+    query('#account-dialog-email').textContent = state.user.email;
+    const profileForm = query('#account-profile-form');
+    profileForm.elements.name.value = state.user.name;
+    profileForm.elements.profileType.value = state.profileType;
+    errorMessage(query('#account-profile-error'));
+    query('#account-password-form').reset();
+    errorMessage(query('#account-password-error'));
+    query('#account-delete-form').reset();
+    errorMessage(query('#account-delete-error'));
+    dialog.showModal();
+  };
+  query('#account-settings-btn').addEventListener('click', openAccountDialog);
+  query('#mobile-account-btn').addEventListener('click', openAccountDialog);
+  query('#account-dialog-close').addEventListener('click', () => query('#account-dialog').close());
+  query('#account-dialog').addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) event.currentTarget.close();
+  });
+  query('#account-export-btn').addEventListener('click', exportCsv);
+  query('#account-profile-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const err = query('#account-profile-error');
+    errorMessage(err);
+    const submit = query('button[type="submit"]', form);
+    setButtonLoading(submit, true);
+    try {
+      const payload = Object.fromEntries(new FormData(form));
+      const result = await api('/api/account/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      state.user = result.user;
+      state.profileType = result.user.profileType;
+      query('#account-name').textContent = result.user.name;
+      query('#account-avatar').textContent = [...result.user.name][0] || '账';
+      query('#account-profile').textContent = profileLabels[state.profileType] ?? profileLabels.student;
+      state.categories = await api(scoped('/api/categories'));
+      toast('账户资料已更新。');
+    } catch (error) {
+      errorMessage(err, error.message);
+    } finally {
+      setButtonLoading(submit, false);
+    }
+  });
+  query('#account-password-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const err = query('#account-password-error');
+    errorMessage(err);
+    const submit = query('button[type="submit"]', form);
+    setButtonLoading(submit, true);
+    try {
+      const payload = Object.fromEntries(new FormData(form));
+      await api('/api/account/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      form.reset();
+      toast('密码已更新，其余设备会话已自动退出。');
+    } catch (error) {
+      errorMessage(err, error.message);
+    } finally {
+      setButtonLoading(submit, false);
+    }
+  });
+  query('#account-delete-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const err = query('#account-delete-error');
+    errorMessage(err);
+    const password = form.elements.password.value;
+    if (!password) return errorMessage(err, '请输入当前密码。');
+    const ok = await confirmAction('注销账户将永久删除您的个人资料和所有个人流水记录，确定继续吗？', {
+      title: '永久注销账户',
+      confirmText: '确认注销',
+      danger: true,
+    });
+    if (!ok) return;
+    const submit = query('button[type="submit"]', form);
+    setButtonLoading(submit, true);
+    try {
+      await api('/api/account', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      query('#account-dialog').close();
+      showAuth();
+      toast('账户已注销。');
+    } catch (error) {
+      errorMessage(err, error.message);
+    } finally {
+      setButtonLoading(submit, false);
+    }
+  });
+
   all('.ledger-tab').forEach((button) => button.addEventListener('click', () => switchLedgerScope(button.dataset.scope)));
   query('#household-create-form').addEventListener('submit', (event) => submitHouseholdForm(event, '/api/household'));
   query('#household-join-form').addEventListener('submit', (event) => submitHouseholdForm(event, '/api/household/join'));
@@ -1777,10 +1957,24 @@ function bindEvents() {
     }
   });
   query('#household-members').addEventListener('click', async (event) => {
-    const button = event.target.closest('.member-remove, .member-request, .member-view');
+    const button = event.target.closest('.member-remove, .member-request, .member-cancel-request, .member-view');
     if (!button) return;
     const member = state.household.members.find((item) => String(item.id) === button.dataset.userId);
     if (!member) return;
+    if (button.classList.contains('member-cancel-request')) {
+      button.disabled = true;
+      try {
+        const result = await api(`/api/household/access-requests/${encodeURIComponent(button.dataset.requestId)}`, { method: 'DELETE' });
+        state.household = result.household;
+        await refreshHousehold();
+        toast(`已取消对 ${member.name} 的访问申请。`);
+      } catch (error) {
+        toast(error.message, 'error');
+      } finally {
+        button.disabled = false;
+      }
+      return;
+    }
     if (button.classList.contains('member-request')) {
       try {
         const result = await api('/api/household/access-requests', {
@@ -1831,6 +2025,27 @@ function bindEvents() {
       state.household = result.household;
       await refreshHousehold();
       toast(button.dataset.action === 'approve' ? '已同意访问申请。' : '已拒绝访问申请。');
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+  query('#household-access-approved').addEventListener('click', async (event) => {
+    const button = event.target.closest('.access-revoke');
+    if (!button) return;
+    const ok = await confirmAction(`确定撤销「${button.dataset.requesterName}」查看你个人账本的权限吗？`, {
+      title: '撤销只读授权',
+      confirmText: '确认撤销',
+      danger: true,
+    });
+    if (!ok) return;
+    button.disabled = true;
+    try {
+      const result = await api(`/api/household/access-requests/${encodeURIComponent(button.dataset.requestId)}`, { method: 'DELETE' });
+      state.household = result.household;
+      await refreshHousehold();
+      toast(`已撤销 ${button.dataset.requesterName} 的查看权限。`);
     } catch (error) {
       toast(error.message, 'error');
     } finally {

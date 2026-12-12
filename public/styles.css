@@ -1428,8 +1428,16 @@ button:disabled {
   white-space: nowrap;
 }
 
-.logout-button {
+.sidebar-account-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
   margin-left: auto;
+}
+
+.logout-button {
+  margin-left: 0;
 }
 
 /* Main Panel & Topbar */
@@ -3006,6 +3014,52 @@ button:disabled {
   font-size: 13px;
 }
 
+.access-approved-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.access-approved-list:empty {
+  display: none;
+}
+
+.household-audit-panel {
+  margin-top: 24px;
+}
+
+.audit-log-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.audit-log-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  font-size: 12.5px;
+}
+
+.audit-log-text {
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.audit-log-time {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Forms & Dialogs */
 .field {
   display: grid;
@@ -3169,7 +3223,8 @@ button:disabled {
 
 .entry-dialog,
 .confirm-dialog,
-.theme-dialog {
+.theme-dialog,
+.account-dialog {
   width: min(100% - 28px, 460px);
   max-height: calc(100dvh - 28px);
   overflow: auto;
@@ -3186,7 +3241,8 @@ button:disabled {
 
 .entry-dialog[open],
 .confirm-dialog[open],
-.theme-dialog[open] {
+.theme-dialog[open],
+.account-dialog[open] {
   opacity: 1;
   transform: translateY(0) scale(1);
 }
@@ -3194,7 +3250,8 @@ button:disabled {
 @starting-style {
   .entry-dialog[open],
   .confirm-dialog[open],
-  .theme-dialog[open] {
+  .theme-dialog[open],
+  .account-dialog[open] {
     opacity: 0;
     transform: translateY(10px) scale(0.98);
   }
@@ -3204,13 +3261,18 @@ button:disabled {
   width: min(100% - 28px, 600px);
 }
 
+.account-dialog {
+  width: min(100% - 28px, 520px);
+}
+
 .confirm-dialog {
   width: min(100% - 28px, 380px);
 }
 
 .entry-dialog::backdrop,
 .confirm-dialog::backdrop,
-.theme-dialog::backdrop {
+.theme-dialog::backdrop,
+.account-dialog::backdrop {
   background: var(--backdrop);
   backdrop-filter: blur(4px);
   opacity: 0;
@@ -3219,22 +3281,70 @@ button:disabled {
 
 .entry-dialog[open]::backdrop,
 .confirm-dialog[open]::backdrop,
-.theme-dialog[open]::backdrop {
+.theme-dialog[open]::backdrop,
+.account-dialog[open]::backdrop {
   opacity: 1;
 }
 
 @starting-style {
   .entry-dialog[open]::backdrop,
   .confirm-dialog[open]::backdrop,
-  .theme-dialog[open]::backdrop {
+  .theme-dialog[open]::backdrop,
+  .account-dialog[open]::backdrop {
     opacity: 0;
   }
 }
 
 .entry-dialog > form,
 .confirm-box,
-.theme-studio {
+.theme-studio,
+.account-dialog-body {
   padding: 22px 24px 20px;
+}
+
+.account-dialog-body {
+  display: grid;
+  gap: 16px;
+}
+
+.dialog-subtitle {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.account-card-section {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.account-card-section h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.account-section-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.account-section-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.account-danger-actions {
+  justify-content: space-between;
+  flex-wrap: wrap;
 }
 
 .confirm-box h3 {

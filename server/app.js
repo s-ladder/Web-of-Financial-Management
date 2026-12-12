@@ -153,7 +153,12 @@ export async function createApp({
   const app = express();
   const db = await createDatabase(databasePath, { seedDemo: demoMode, databaseUrl });
   const loginAttempts = new Map();
+  const guestAttempts = new Map();
+  const joinAttempts = new Map();
+  const recentViewAudit = new Map();
   const authLimiterWindow = 15 * 60 * 1000;
+  const guestRetentionMs = 7 * 24 * 60 * 60 * 1000;
+  let lastGuestCleanup = 0;
 
   app.locals.database = db;
   app.disable('x-powered-by');
@@ -168,6 +173,74 @@ export async function createApp({
     next();
   });
   app.use(express.json({ limit: '64kb' }));
+
+  // CSRF protection: reject cross-site state-changing API requests
+  app.use('/api', (req, res, next) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+    const fetchSite = req.get('sec-fetch-site');
+    if (fetchSite === 'cross-site') {
+      return res.status(403).json({ error: '禁止跨站请求。' });
+    }
+    const expectedHost = req.get('host');
+    const origin = req.get('origin');
+    const referer = req.get('referer');
+    if (origin && expectedHost) {
+      try {
+        if (new URL(origin).host !== expectedHost) {
+          return res.status(403).json({ error: '请求来源不被允许。' });
+        }
+      } catch {
+        return res.status(403).json({ error: '请求来源无效。' });
+      }
+    } else if (referer && expectedHost) {
+      try {
+        if (new URL(referer).host !== expectedHost) {
+          return res.status(403).json({ error: '请求来源不被允许。' });
+        }
+      } catch {
+        return res.status(403).json({ error: '请求来源无效。' });
+      }
+    }
+    return next();
+  });
+
+  function formatUtcTimestamp(ms) {
+    return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+  }
+
+  async function cleanupStaleGuests({ force = false, retentionMs = guestRetentionMs } = {}) {
+    const now = Date.now();
+    if (!force && now - lastGuestCleanup < 60 * 60 * 1000) return 0;
+    lastGuestCleanup = now;
+    try {
+      await db.run('DELETE FROM sessions WHERE expires_at <= ?', now);
+      const cutoff = formatUtcTimestamp(now - retentionMs);
+      const result = await db.run(`
+        DELETE FROM users
+        WHERE is_guest = TRUE
+          AND created_at < ?
+          AND NOT EXISTS (
+            SELECT 1 FROM sessions s WHERE s.user_id = users.id AND s.expires_at > ?
+          )
+      `, cutoff, now);
+      return Number(result.changes || 0);
+    } catch (error) {
+      console.error('Guest cleanup error:', error?.message || error);
+      return 0;
+    }
+  }
+  app.locals.cleanupStaleGuests = cleanupStaleGuests;
+
+  async function recordAudit({ householdId = null, actorId = null, actorName = '', targetId = null, action, detail = '' }) {
+    try {
+      await db.run(
+        'INSERT INTO audit_logs (household_id, actor_id, actor_name, target_id, action, detail) VALUES (?, ?, ?, ?, ?, ?)',
+        householdId, actorId, actorName, targetId, action, String(detail).slice(0, 200),
+      );
+    } catch (error) {
+      console.error('Audit log error:', error?.message || error);
+    }
+  }
 
   async function setSession(res, userId) {
     const token = randomBytes(32).toString('base64url');
@@ -236,6 +309,7 @@ export async function createApp({
         condition: 'user_id = ? AND household_id IS NULL',
         value: memberId,
         householdId: null,
+        auditHouseholdId: Number(membership.householdId),
         profileType: target?.profileType ?? 'student',
         readOnly: true,
         ownerUserId: memberId,
@@ -306,6 +380,13 @@ export async function createApp({
       requesterName: request.requesterName,
       targetName: request.targetName,
     });
+    const auditRows = await db.all(`
+      SELECT id, household_id AS "householdId", actor_id AS "actorId", actor_name AS "actorName",
+        target_id AS "targetId", action, detail, created_at AS "createdAt"
+      FROM audit_logs
+      WHERE household_id = ? OR target_id = ?
+      ORDER BY id DESC LIMIT 20
+    `, household.id, userId);
     return {
       ...household,
       id: Number(household.id),
@@ -314,27 +395,92 @@ export async function createApp({
         incoming: accessRows.filter((request) => Number(request.targetId) === Number(userId)).map(compactRequest),
         outgoing: accessRows.filter((request) => Number(request.requesterId) === Number(userId)).map(compactRequest),
       },
+      auditLogs: auditRows.map((row) => ({
+        id: Number(row.id),
+        householdId: row.householdId === null ? null : Number(row.householdId),
+        actorId: row.actorId === null ? null : Number(row.actorId),
+        actorName: row.actorName,
+        targetId: row.targetId === null ? null : Number(row.targetId),
+        action: row.action,
+        detail: row.detail,
+        createdAt: row.createdAt,
+      })),
     };
   }
 
-  function rateLimitAuth(req, res, next) {
+  function pruneLimiter(map) {
+    if (map.size < 2000) return;
+    const now = Date.now();
+    for (const [key, item] of map.entries()) {
+      if (item.until <= now) map.delete(key);
+    }
+  }
+
+  function checkRateLimit(map, key, limit) {
+    pruneLimiter(map);
+    const attempt = map.get(key);
+    const now = Date.now();
+    if (attempt && attempt.until > now && attempt.count >= limit) return false;
+    if (!attempt || attempt.until <= now) map.set(key, { count: 0, until: now + authLimiterWindow });
+    return true;
+  }
+
+  function incrementRateLimit(map, key) {
+    const now = Date.now();
+    const attempt = map.get(key);
+    if (!attempt || attempt.until <= now) {
+      map.set(key, { count: 1, until: now + authLimiterWindow });
+    } else {
+      attempt.count += 1;
+      map.set(key, attempt);
+    }
+  }
+
+  function authAttemptKey(req) {
     const ip = req.ip || 'unknown';
-    const attempt = loginAttempts.get(ip);
-    if (attempt && attempt.until > Date.now() && attempt.count >= 10) {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 120) : '_';
+    return `${ip}:${email || '_'}`;
+  }
+
+  function rateLimitAuth(req, res, next) {
+    if (!checkRateLimit(loginAttempts, authAttemptKey(req), 10)) {
       return res.status(429).json({ error: '尝试次数过多，请 15 分钟后再试。' });
     }
-    if (!attempt || attempt.until <= Date.now()) loginAttempts.set(ip, { count: 0, until: Date.now() + authLimiterWindow });
+    return next();
+  }
+
+  function rateLimitGuest(req, res, next) {
+    const key = req.ip || 'unknown';
+    if (!checkRateLimit(guestAttempts, key, 20)) {
+      return res.status(429).json({ error: '游客创建过于频繁，请稍后再试。' });
+    }
+    incrementRateLimit(guestAttempts, key);
+    return next();
+  }
+
+  function rateLimitJoin(req, res, next) {
+    const key = `${req.ip || 'unknown'}:${req.user?.id || 0}`;
+    if (!checkRateLimit(joinAttempts, key, 20)) {
+      return res.status(429).json({ error: '尝试加入次数过多，请 15 分钟后再试。' });
+    }
+    incrementRateLimit(joinAttempts, key);
     return next();
   }
 
   function recordFailedAuth(req) {
-    const ip = req.ip || 'unknown';
-    const attempt = loginAttempts.get(ip) ?? { count: 0, until: Date.now() + authLimiterWindow };
-    attempt.count += 1;
-    loginAttempts.set(ip, attempt);
+    incrementRateLimit(loginAttempts, authAttemptKey(req));
   }
 
   app.get('/api/config', (_req, res) => res.json({ demoMode }));
+
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await db.get('SELECT 1 AS ok');
+      return res.json({ ok: true, database: 'ok' });
+    } catch {
+      return res.status(503).json({ ok: false, database: 'unavailable' });
+    }
+  });
 
   app.get('/api/session', async (req, res) => {
     const token = cookieValue(req.headers.cookie, sessionCookie);
@@ -362,7 +508,7 @@ export async function createApp({
         name, email, passwordHash, salt, profileType);
       const user = { id: Number(result.lastInsertRowid), name, email, profileType };
       await setSession(res, user.id);
-      loginAttempts.delete(req.ip || 'unknown');
+      loginAttempts.delete(authAttemptKey(req));
       return res.status(201).json({ user });
     } catch (error) {
       if (error.code === '23505' || error.message.includes('UNIQUE constraint failed: users.email')) {
@@ -384,7 +530,7 @@ export async function createApp({
       recordFailedAuth(req);
       return res.status(401).json({ error: '邮箱或密码不正确。' });
     }
-    loginAttempts.delete(req.ip || 'unknown');
+    loginAttempts.delete(authAttemptKey(req));
     await setSession(res, row.id);
     return res.json({ user: publicUser(row) });
   });
@@ -397,7 +543,8 @@ export async function createApp({
     return res.json({ user: publicUser(user) });
   });
 
-  app.post('/api/auth/guest', async (_req, res) => {
+  app.post('/api/auth/guest', rateLimitGuest, async (_req, res) => {
+    await cleanupStaleGuests();
     const name = '游客';
     const email = `guest-${randomBytes(10).toString('hex')}@fencun.local`;
     const salt = randomBytes(16).toString('hex');
@@ -420,6 +567,59 @@ export async function createApp({
     return res.status(204).end();
   });
 
+  app.patch('/api/account/profile', requireUser, requireRegisteredUser, async (req, res) => {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const profileType = typeof req.body?.profileType === 'string' && profileTypes[req.body.profileType] ? req.body.profileType : '';
+    if (name.length < 2 || name.length > 32) return res.status(400).json({ error: '昵称需为 2 到 32 个字。' });
+    if (!profileType) return res.status(400).json({ error: '请选择有效的记账身份。' });
+    await db.run('UPDATE users SET name = ?, profile_type = ? WHERE id = ?', name, profileType, req.user.id);
+    const updated = await db.get('SELECT id, name, email, profile_type AS "profileType", is_guest AS "isGuest" FROM users WHERE id = ?', req.user.id);
+    return res.json({ user: publicUser(updated) });
+  });
+
+  app.post('/api/account/password', requireUser, requireRegisteredUser, async (req, res) => {
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    if (!passwordPolicy.test(newPassword)) {
+      return res.status(400).json({ error: '新密码需为 8 到 72 位，并包含字母和数字。' });
+    }
+    const row = await db.get('SELECT password_hash, password_salt FROM users WHERE id = ?', req.user.id);
+    if (!row) return res.status(401).json({ error: '登录已失效。' });
+    const attemptedHash = (await scrypt(currentPassword.slice(0, 72), row.password_salt, 64)).toString('hex');
+    if (!timingSafeEqual(Buffer.from(attemptedHash, 'hex'), Buffer.from(row.password_hash, 'hex'))) {
+      return res.status(401).json({ error: '当前密码不正确。' });
+    }
+    const salt = randomBytes(16).toString('hex');
+    const passwordHash = (await scrypt(newPassword, salt, 64)).toString('hex');
+    const currentToken = cookieValue(req.headers.cookie, sessionCookie);
+    await db.run('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?', passwordHash, salt, req.user.id);
+    if (currentToken) {
+      await db.run('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', req.user.id, hashSessionToken(currentToken));
+    }
+    return res.json({ ok: true });
+  });
+
+  app.delete('/api/account', requireUser, requireRegisteredUser, async (req, res) => {
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const row = await db.get('SELECT password_hash, password_salt FROM users WHERE id = ?', req.user.id);
+    if (!row) return res.status(401).json({ error: '登录已失效。' });
+    const attemptedHash = (await scrypt(password.slice(0, 72), row.password_salt, 64)).toString('hex');
+    if (!timingSafeEqual(Buffer.from(attemptedHash, 'hex'), Buffer.from(row.password_hash, 'hex'))) {
+      return res.status(401).json({ error: '密码验证未通过。' });
+    }
+    const membership = await db.get('SELECT household_id AS "householdId", role FROM household_members WHERE user_id = ?', req.user.id);
+    if (membership?.role === 'owner') {
+      const countRow = await db.get('SELECT COUNT(*) AS count FROM household_members WHERE household_id = ?', membership.householdId);
+      if (Number(countRow?.count || 0) > 1) {
+        return res.status(409).json({ error: '你创建了家庭组且仍有其他成员，请先移除其他成员后再注销账户。' });
+      }
+      await db.run('DELETE FROM households WHERE id = ?', membership.householdId);
+    }
+    await db.run('DELETE FROM users WHERE id = ?', req.user.id);
+    await clearSession(req, res);
+    return res.status(204).end();
+  });
+
   app.get('/api/categories', requireUser, requireLedger, (req, res) => res.json(categoriesForProfile(req.ledger.profileType)));
 
   app.get('/api/household', requireUser, requireRegisteredUser, async (req, res) => res.json({ household: await householdDetails(req.user.id) }));
@@ -431,28 +631,30 @@ export async function createApp({
       return res.status(409).json({ error: '你已经属于一个家庭组。' });
     }
     try {
+      let householdId;
       await db.transaction(async (transaction) => {
         const inviteCode = randomBytes(5).toString('hex').toUpperCase();
         const created = await transaction.run(
           'INSERT INTO households (name, invite_code, created_by) VALUES (?, ?, ?)', name, inviteCode, req.user.id,
         );
-        const householdId = Number(created.lastInsertRowid);
+        householdId = Number(created.lastInsertRowid);
         await transaction.run(
           'INSERT INTO household_members (household_id, user_id, role) VALUES (?, ?, ?)', householdId, req.user.id, 'owner',
         );
       });
+      await recordAudit({ householdId, actorId: req.user.id, actorName: req.user.name, action: 'household.create', detail: name });
       return res.status(201).json({ household: await householdDetails(req.user.id) });
     } catch {
       return res.status(500).json({ error: '家庭组暂时无法创建，请稍后再试。' });
     }
   });
 
-  app.post('/api/household/join', requireUser, requireRegisteredUser, async (req, res) => {
+  app.post('/api/household/join', requireUser, requireRegisteredUser, rateLimitJoin, async (req, res) => {
     const inviteCode = typeof req.body?.inviteCode === 'string' ? req.body.inviteCode.trim().toUpperCase() : '';
     if (!/^[A-F0-9]{10}$/.test(inviteCode)) return res.status(400).json({ error: '请输入 10 位家庭邀请码。' });
     const existing = await db.get('SELECT household_id FROM household_members WHERE user_id = ?', req.user.id);
     if (existing) return res.status(409).json({ error: '你已经属于一个家庭组。' });
-    const household = await db.get('SELECT id FROM households WHERE invite_code = ?', inviteCode);
+    const household = await db.get('SELECT id, name FROM households WHERE invite_code = ?', inviteCode);
     if (!household) return res.status(404).json({ error: '邀请码无效，请向家庭组创建者确认。' });
     try {
       await db.transaction(async (transaction) => {
@@ -460,6 +662,7 @@ export async function createApp({
           'INSERT INTO household_members (household_id, user_id, role) VALUES (?, ?, ?)', Number(household.id), req.user.id, 'member',
         );
       });
+      await recordAudit({ householdId: Number(household.id), actorId: req.user.id, actorName: req.user.name, action: 'household.join', detail: household.name });
       return res.status(200).json({ household: await householdDetails(req.user.id) });
     } catch {
       return res.status(409).json({ error: '加入家庭组失败，请刷新页面后重试。' });
@@ -472,6 +675,7 @@ export async function createApp({
     if (membership.role === 'owner') return res.status(409).json({ error: '创建者不能直接退出，以免家庭账本失去管理员。' });
     await db.run('DELETE FROM ledger_access_requests WHERE household_id = ? AND (requester_id = ? OR target_id = ?)', membership.householdId, req.user.id, req.user.id);
     await db.run('DELETE FROM household_members WHERE household_id = ? AND user_id = ?', membership.householdId, req.user.id);
+    await recordAudit({ householdId: Number(membership.householdId), actorId: req.user.id, actorName: req.user.name, action: 'household.leave' });
     return res.status(204).end();
   });
 
@@ -481,6 +685,7 @@ export async function createApp({
     if (membership.role !== 'owner') return res.status(403).json({ error: '只有家庭组创建者可以更换邀请码。' });
     const inviteCode = randomBytes(5).toString('hex').toUpperCase();
     await db.run('UPDATE households SET invite_code = ? WHERE id = ?', inviteCode, membership.householdId);
+    await recordAudit({ householdId: Number(membership.householdId), actorId: req.user.id, actorName: req.user.name, action: 'household.invite_rotate' });
     return res.json({ household: await householdDetails(req.user.id) });
   });
 
@@ -492,12 +697,21 @@ export async function createApp({
     if (!Number.isSafeInteger(memberId) || memberId < 1 || memberId === req.user.id) {
       return res.status(400).json({ error: '请选择有效的家庭成员。' });
     }
+    const targetUser = await db.get('SELECT name FROM users WHERE id = ?', memberId);
     const removed = await db.run(
       "DELETE FROM household_members WHERE household_id = ? AND user_id = ? AND role = 'member'",
       membership.householdId, memberId,
     );
     if (!removed.changes) return res.status(404).json({ error: '找不到可移除的家庭成员。' });
     await db.run('DELETE FROM ledger_access_requests WHERE household_id = ? AND (requester_id = ? OR target_id = ?)', membership.householdId, memberId, memberId);
+    await recordAudit({
+      householdId: Number(membership.householdId),
+      actorId: req.user.id,
+      actorName: req.user.name,
+      targetId: memberId,
+      action: 'household.member_remove',
+      detail: targetUser?.name || '',
+    });
     return res.json({ household: await householdDetails(req.user.id) });
   });
 
@@ -509,7 +723,7 @@ export async function createApp({
     const membership = await db.get('SELECT household_id AS "householdId" FROM household_members WHERE user_id = ?', req.user.id);
     if (!membership) return res.status(404).json({ error: '你还没有加入家庭组。' });
     const target = await db.get(
-      'SELECT u.id FROM household_members hm JOIN users u ON u.id = hm.user_id WHERE hm.household_id = ? AND hm.user_id = ?',
+      'SELECT u.id, u.name FROM household_members hm JOIN users u ON u.id = hm.user_id WHERE hm.household_id = ? AND hm.user_id = ?',
       membership.householdId, targetId,
     );
     if (!target) return res.status(404).json({ error: '该用户不是当前家庭组成员。' });
@@ -527,6 +741,14 @@ export async function createApp({
         membership.householdId, req.user.id, targetId,
       );
     }
+    await recordAudit({
+      householdId: Number(membership.householdId),
+      actorId: req.user.id,
+      actorName: req.user.name,
+      targetId,
+      action: 'access.request',
+      detail: target.name,
+    });
     return res.status(201).json({ household: await householdDetails(req.user.id) });
   });
 
@@ -539,14 +761,57 @@ export async function createApp({
     const membership = await db.get('SELECT household_id AS "householdId" FROM household_members WHERE user_id = ?', req.user.id);
     if (!membership) return res.status(404).json({ error: '你还没有加入家庭组。' });
     const request = await db.get(`
-      SELECT id FROM ledger_access_requests
-      WHERE id = ? AND household_id = ? AND target_id = ? AND status = 'pending'
+      SELECT ar.id, ar.requester_id AS "requesterId", u.name AS "requesterName"
+      FROM ledger_access_requests ar JOIN users u ON u.id = ar.requester_id
+      WHERE ar.id = ? AND ar.household_id = ? AND ar.target_id = ? AND ar.status = 'pending'
     `, requestId, membership.householdId, req.user.id);
     if (!request) return res.status(404).json({ error: '访问请求不存在或已经处理。' });
     await db.run(
       'UPDATE ledger_access_requests SET status = ?, responded_at = CURRENT_TIMESTAMP WHERE id = ?',
       action === 'approve' ? 'approved' : 'rejected', requestId,
     );
+    await recordAudit({
+      householdId: Number(membership.householdId),
+      actorId: req.user.id,
+      actorName: req.user.name,
+      targetId: Number(request.requesterId),
+      action: action === 'approve' ? 'access.approve' : 'access.reject',
+      detail: request.requesterName,
+    });
+    return res.json({ household: await householdDetails(req.user.id) });
+  });
+
+  app.delete('/api/household/access-requests/:requestId', requireUser, requireRegisteredUser, async (req, res) => {
+    const requestId = Number(req.params.requestId);
+    if (!Number.isSafeInteger(requestId) || requestId < 1) {
+      return res.status(400).json({ error: '访问请求参数无效。' });
+    }
+    const membership = await db.get('SELECT household_id AS "householdId" FROM household_members WHERE user_id = ?', req.user.id);
+    if (!membership) return res.status(404).json({ error: '你还没有加入家庭组。' });
+    const existing = await db.get(`
+      SELECT ar.id, ar.requester_id AS "requesterId", ar.target_id AS "targetId", ar.status,
+        requester.name AS "requesterName", target.name AS "targetName"
+      FROM ledger_access_requests ar
+      JOIN users requester ON requester.id = ar.requester_id
+      JOIN users target ON target.id = ar.target_id
+      WHERE ar.id = ? AND ar.household_id = ?
+    `, requestId, membership.householdId);
+    if (!existing) return res.status(404).json({ error: '访问记录不存在。' });
+
+    const isRequesterCancel = Number(existing.requesterId) === req.user.id && existing.status === 'pending';
+    const isTargetRevoke = Number(existing.targetId) === req.user.id && existing.status === 'approved';
+    if (!isRequesterCancel && !isTargetRevoke) {
+      return res.status(403).json({ error: '你无权执行此授权操作。' });
+    }
+    await db.run('DELETE FROM ledger_access_requests WHERE id = ?', requestId);
+    await recordAudit({
+      householdId: Number(membership.householdId),
+      actorId: req.user.id,
+      actorName: req.user.name,
+      targetId: isTargetRevoke ? Number(existing.requesterId) : Number(existing.targetId),
+      action: isTargetRevoke ? 'access.revoke' : 'access.cancel',
+      detail: isTargetRevoke ? existing.requesterName : existing.targetName,
+    });
     return res.json({ household: await householdDetails(req.user.id) });
   });
 
@@ -560,58 +825,78 @@ export async function createApp({
     const monthStart = `${month}-01`;
     const nextMonthStart = `${nextDate.getUTCFullYear()}-${String(nextDate.getUTCMonth() + 1).padStart(2, '0')}-01`;
     const daysInMonth = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
-    const summary = await db.get(`
-      SELECT
-        COALESCE(SUM(CASE WHEN kind = 'expense' THEN amount ELSE 0 END), 0) AS expenses,
-        COALESCE(SUM(CASE WHEN kind = 'income' THEN amount ELSE 0 END), 0) AS income,
-        COUNT(*) AS count
-      FROM transactions WHERE ${ledgerCondition} AND substr(occurred_on, 1, 7) = ?
-    `, ledgerValue, month);
-    const previousSummary = await db.get(`
-      SELECT
-        COALESCE(SUM(CASE WHEN kind = 'expense' THEN amount ELSE 0 END), 0) AS expenses,
-        COALESCE(SUM(CASE WHEN kind = 'income' THEN amount ELSE 0 END), 0) AS income
-      FROM transactions WHERE ${ledgerCondition} AND occurred_on >= ? AND occurred_on < ?
-    `, ledgerValue, `${previousMonth}-01`, monthStart);
-    const categories = await db.all(`
-      SELECT category, SUM(amount) AS amount, COUNT(*) AS count
-      FROM transactions WHERE ${ledgerCondition} AND kind = 'expense' AND substr(occurred_on, 1, 7) = ?
-      GROUP BY category ORDER BY amount DESC
-    `, ledgerValue, month);
-    const dailyRows = await db.all(`
-      SELECT occurred_on AS date,
-        SUM(CASE WHEN kind = 'expense' THEN amount ELSE 0 END) AS expenses,
-        SUM(CASE WHEN kind = 'income' THEN amount ELSE 0 END) AS income,
-        COUNT(*) AS count
-      FROM transactions
-      WHERE ${ledgerCondition} AND occurred_on >= ? AND occurred_on < ?
-      GROUP BY occurred_on ORDER BY occurred_on
-    `, ledgerValue, monthStart, nextMonthStart);
-    const dailyByDate = new Map(dailyRows.map((row) => [row.date, row]));
-    const largestExpense = await db.get(`
-      SELECT id, category, COALESCE(NULLIF(project, ''), note, '') AS project,
-        COALESCE(NULLIF(project, ''), note, '') AS note, amount, occurred_on AS "occurredOn"
-      FROM transactions
-      WHERE ${ledgerCondition} AND kind = 'expense' AND occurred_on >= ? AND occurred_on < ?
-      ORDER BY amount DESC, occurred_on DESC, id DESC LIMIT 1
-    `, ledgerValue, monthStart, nextMonthStart);
     const range = monthRange(month);
-    const trendRows = await db.all(`
-      SELECT substr(occurred_on, 1, 7) AS month,
-        SUM(CASE WHEN kind = 'expense' THEN amount ELSE 0 END) AS expenses,
-        SUM(CASE WHEN kind = 'income' THEN amount ELSE 0 END) AS income
-      FROM transactions
-      WHERE ${ledgerCondition} AND substr(occurred_on, 1, 7) BETWEEN ? AND ?
-      GROUP BY substr(occurred_on, 1, 7)
-    `, ledgerValue, range.first, range.last);
+    const trendStart = `${range.first}-01`;
+
+    if (req.ledger.readOnly && req.ledger.auditHouseholdId) {
+      const viewKey = `${req.user.id}:${req.ledger.ownerUserId}:${month}`;
+      const lastLogged = recentViewAudit.get(viewKey) || 0;
+      if (Date.now() - lastLogged > 5 * 60 * 1000) {
+        recentViewAudit.set(viewKey, Date.now());
+        await recordAudit({
+          householdId: req.ledger.auditHouseholdId,
+          actorId: req.user.id,
+          actorName: req.user.name,
+          targetId: req.ledger.ownerUserId,
+          action: 'member.ledger_view',
+          detail: month,
+        });
+      }
+    }
+
+    const [summary, previousSummary, categories, dailyRows, largestExpense, trendRows, recent] = await Promise.all([
+      db.get(`
+        SELECT
+          COALESCE(SUM(CASE WHEN kind = 'expense' THEN amount ELSE 0 END), 0) AS expenses,
+          COALESCE(SUM(CASE WHEN kind = 'income' THEN amount ELSE 0 END), 0) AS income,
+          COUNT(*) AS count
+        FROM transactions WHERE ${ledgerCondition} AND occurred_on >= ? AND occurred_on < ?
+      `, ledgerValue, monthStart, nextMonthStart),
+      db.get(`
+        SELECT
+          COALESCE(SUM(CASE WHEN kind = 'expense' THEN amount ELSE 0 END), 0) AS expenses,
+          COALESCE(SUM(CASE WHEN kind = 'income' THEN amount ELSE 0 END), 0) AS income
+        FROM transactions WHERE ${ledgerCondition} AND occurred_on >= ? AND occurred_on < ?
+      `, ledgerValue, `${previousMonth}-01`, monthStart),
+      db.all(`
+        SELECT category, SUM(amount) AS amount, COUNT(*) AS count
+        FROM transactions WHERE ${ledgerCondition} AND kind = 'expense' AND occurred_on >= ? AND occurred_on < ?
+        GROUP BY category ORDER BY amount DESC
+      `, ledgerValue, monthStart, nextMonthStart),
+      db.all(`
+        SELECT occurred_on AS date,
+          SUM(CASE WHEN kind = 'expense' THEN amount ELSE 0 END) AS expenses,
+          SUM(CASE WHEN kind = 'income' THEN amount ELSE 0 END) AS income,
+          COUNT(*) AS count
+        FROM transactions
+        WHERE ${ledgerCondition} AND occurred_on >= ? AND occurred_on < ?
+        GROUP BY occurred_on ORDER BY occurred_on
+      `, ledgerValue, monthStart, nextMonthStart),
+      db.get(`
+        SELECT id, category, COALESCE(NULLIF(project, ''), note, '') AS project,
+          COALESCE(NULLIF(project, ''), note, '') AS note, amount, occurred_on AS "occurredOn"
+        FROM transactions
+        WHERE ${ledgerCondition} AND kind = 'expense' AND occurred_on >= ? AND occurred_on < ?
+        ORDER BY amount DESC, occurred_on DESC, id DESC LIMIT 1
+      `, ledgerValue, monthStart, nextMonthStart),
+      db.all(`
+        SELECT substr(occurred_on, 1, 7) AS month,
+          SUM(CASE WHEN kind = 'expense' THEN amount ELSE 0 END) AS expenses,
+          SUM(CASE WHEN kind = 'income' THEN amount ELSE 0 END) AS income
+        FROM transactions
+        WHERE ${ledgerCondition} AND occurred_on >= ? AND occurred_on < ?
+        GROUP BY substr(occurred_on, 1, 7)
+      `, ledgerValue, trendStart, nextMonthStart),
+      db.all(`
+        SELECT id, kind, amount, category, COALESCE(NULLIF(project, ''), note, '') AS project,
+          COALESCE(NULLIF(project, ''), note, '') AS note, occurred_on AS "occurredOn",
+          (SELECT name FROM users WHERE users.id = transactions.user_id) AS "createdBy"
+        FROM transactions WHERE ${ledgerCondition} AND occurred_on >= ? AND occurred_on < ?
+        ORDER BY occurred_on DESC, id DESC LIMIT 7
+      `, ledgerValue, monthStart, nextMonthStart),
+    ]);
+    const dailyByDate = new Map(dailyRows.map((row) => [row.date, row]));
     const trendByMonth = new Map(trendRows.map((row) => [row.month, row]));
-    const recent = await db.all(`
-      SELECT id, kind, amount, category, COALESCE(NULLIF(project, ''), note, '') AS project,
-        COALESCE(NULLIF(project, ''), note, '') AS note, occurred_on AS "occurredOn",
-        (SELECT name FROM users WHERE users.id = transactions.user_id) AS "createdBy"
-      FROM transactions WHERE ${ledgerCondition} AND substr(occurred_on, 1, 7) = ?
-      ORDER BY occurred_on DESC, id DESC LIMIT 7
-    `, ledgerValue, month);
 
     return res.json({
       month,
@@ -654,17 +939,22 @@ export async function createApp({
 
   app.get('/api/transactions', requireUser, requireLedger, async (req, res) => {
     const month = monthKey(req.query.month);
+    const [year, monthNumber] = month.split('-').map(Number);
+    const nextDate = new Date(Date.UTC(year, monthNumber, 1));
+    const monthStart = `${month}-01`;
+    const nextMonthStart = `${nextDate.getUTCFullYear()}-${String(nextDate.getUTCMonth() + 1).padStart(2, '0')}-01`;
     const kind = ['expense', 'income'].includes(req.query.kind) ? req.query.kind : null;
     const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : '';
-    const conditions = [req.ledger.condition, "substr(occurred_on, 1, 7) = ?"];
-    const params = [req.ledger.value, month];
+    const conditions = [req.ledger.condition, 'occurred_on >= ?', 'occurred_on < ?'];
+    const params = [req.ledger.value, monthStart, nextMonthStart];
     if (kind) {
       conditions.push('kind = ?');
       params.push(kind);
     }
     if (query) {
-      conditions.push('(lower(category) LIKE lower(?) OR lower(project) LIKE lower(?) OR lower(detail_time) LIKE lower(?) OR lower(location) LIKE lower(?) OR lower(content) LIKE lower(?))');
-      params.push(...Array.from({ length: 5 }, () => `%${query}%`));
+      const escaped = query.replace(/[\\%_]/g, '\\$&');
+      conditions.push("(lower(category) LIKE lower(?) ESCAPE '\\' OR lower(project) LIKE lower(?) ESCAPE '\\' OR lower(detail_time) LIKE lower(?) ESCAPE '\\' OR lower(location) LIKE lower(?) ESCAPE '\\' OR lower(content) LIKE lower(?) ESCAPE '\\')");
+      params.push(...Array.from({ length: 5 }, () => `%${escaped}%`));
     }
     const rows = await db.all(`
       SELECT id, kind, amount, category, project, project AS note, occurred_on AS "occurredOn",
@@ -695,6 +985,15 @@ export async function createApp({
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, req.user.id, req.ledger.householdId, item.kind, item.amount, item.category, item.project, item.note, item.occurredOn,
     item.detailTime, item.location, item.content);
+    if (req.ledger.householdId) {
+      await recordAudit({
+        householdId: req.ledger.householdId,
+        actorId: req.user.id,
+        actorName: req.user.name,
+        action: 'household.tx_create',
+        detail: `${item.category} ¥${(item.amount / 100).toFixed(2)}`,
+      });
+    }
     return res.status(201).json({ id: Number(result.lastInsertRowid), ...item, createdBy: req.user.name });
   });
 
@@ -719,14 +1018,35 @@ export async function createApp({
     `, item.kind, item.amount, item.category, item.project, item.note, item.occurredOn, item.detailTime, item.location, item.content,
     transactionId, req.ledger.value);
     if (result.changes === 0) return res.status(404).json({ error: '找不到这笔记录。' });
+    if (req.ledger.householdId) {
+      await recordAudit({
+        householdId: req.ledger.householdId,
+        actorId: req.user.id,
+        actorName: req.user.name,
+        action: 'household.tx_update',
+        detail: `${item.category} ¥${(item.amount / 100).toFixed(2)}`,
+      });
+    }
     return res.json({ id: transactionId, ...item });
   });
 
   app.delete('/api/transactions/:id', requireUser, requireLedger, requireWritableLedger, async (req, res) => {
     const transactionId = Number(req.params.id);
     if (!Number.isSafeInteger(transactionId) || transactionId < 1) return res.status(404).json({ error: '找不到这笔记录。' });
+    const targetTx = req.ledger.householdId
+      ? await db.get(`SELECT category, amount FROM transactions WHERE id = ? AND ${req.ledger.condition}`, transactionId, req.ledger.value)
+      : null;
     const result = await db.run(`DELETE FROM transactions WHERE id = ? AND ${req.ledger.condition}`, transactionId, req.ledger.value);
     if (result.changes === 0) return res.status(404).json({ error: '找不到这笔记录。' });
+    if (req.ledger.householdId && targetTx) {
+      await recordAudit({
+        householdId: req.ledger.householdId,
+        actorId: req.user.id,
+        actorName: req.user.name,
+        action: 'household.tx_delete',
+        detail: `${targetTx.category} ¥${(Number(targetTx.amount) / 100).toFixed(2)}`,
+      });
+    }
     return res.status(204).end();
   });
 
@@ -735,6 +1055,16 @@ export async function createApp({
       SELECT occurred_on AS "date", kind, category, amount, project, detail_time AS "detailTime", location, content
       FROM transactions WHERE ${req.ledger.condition} ORDER BY occurred_on DESC, id DESC
     `, req.ledger.value);
+    if (req.ledger.readOnly && req.ledger.auditHouseholdId) {
+      await recordAudit({
+        householdId: req.ledger.auditHouseholdId,
+        actorId: req.user.id,
+        actorName: req.user.name,
+        targetId: req.ledger.ownerUserId,
+        action: 'member.ledger_export',
+        detail: `${rows.length} 条`,
+      });
+    }
     const escapeCell = (value) => {
       const text = String(value);
       const spreadsheetSafe = /^[\u0000-\u0020\uFEFF]*[=+\-@]/.test(text) ? `'${text}` : text;
@@ -818,6 +1148,15 @@ export async function createApp({
           item.detailTime, item.location, item.content);
         }
       });
+      if (req.ledger.householdId) {
+        await recordAudit({
+          householdId: req.ledger.householdId,
+          actorId: req.user.id,
+          actorName: req.user.name,
+          action: 'household.tx_import',
+          detail: `${validatedRows.length} 条`,
+        });
+      }
       return res.status(201).json({ imported: validatedRows.length });
     } catch {
       return res.status(500).json({ error: '导入失败，数据未写入。' });
@@ -836,6 +1175,9 @@ export async function createApp({
     },
   }));
   app.use((error, _req, res, _next) => {
+    if (error && (error.status ?? 500) >= 500) {
+      console.error('Server error:', error?.message || error);
+    }
     if (res.headersSent) return;
     const status = error.status ?? 500;
     return res.status(status).json({ error: status === 413 ? '请求内容过大。' : '服务器暂时无法处理请求。' });
