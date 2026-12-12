@@ -12,6 +12,42 @@
     <script src="/app.js" type="module"></script>
   </head>
   <body>
+    <div id="wallpaper-layer" class="wallpaper-layer" aria-hidden="true"></div>
+    <div id="wallpaper-scrim" class="wallpaper-scrim" aria-hidden="true"></div>
+    <div class="theme-backdrop anime-backdrop" aria-hidden="true">
+      <svg class="backdrop-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <radialGradient id="anime-glow-a" cx="82%" cy="18%" r="48%">
+            <stop offset="0%" stop-color="#f472b6" stop-opacity="0.28"/>
+            <stop offset="100%" stop-color="#f472b6" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="anime-glow-b" cx="16%" cy="80%" r="52%">
+            <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.24"/>
+            <stop offset="100%" stop-color="#60a5fa" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <rect width="1440" height="900" fill="url(#anime-glow-a)"/>
+        <rect width="1440" height="900" fill="url(#anime-glow-b)"/>
+        <circle cx="1180" cy="165" r="72" fill="#fde68a" opacity="0.22"/>
+        <path d="M0 730 Q300 620 620 710 T1240 660 T1440 705 L1440 900 L0 900 Z" fill="currentColor" opacity="0.06"/>
+        <path d="M0 790 Q380 710 760 790 T1440 745 L1440 900 L0 900 Z" fill="currentColor" opacity="0.09"/>
+      </svg>
+    </div>
+    <div class="theme-backdrop tech-backdrop" aria-hidden="true">
+      <svg class="backdrop-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <radialGradient id="tech-glow" cx="76%" cy="20%" r="52%">
+            <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.22"/>
+            <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <rect width="1440" height="900" fill="url(#tech-glow)"/>
+        <circle cx="1140" cy="210" r="240" fill="none" stroke="#06b6d4" stroke-width="1" stroke-dasharray="6 10" opacity="0.18"/>
+        <circle cx="1140" cy="210" r="165" fill="none" stroke="#38bdf8" stroke-width="1" opacity="0.14"/>
+      </svg>
+    </div>
+    <canvas id="fx-canvas" class="fx-canvas" aria-hidden="true"></canvas>
+
     <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></symbol>
       <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M5 3.5h14v17l-3-2-4 2-4-2-3 2z"/><path d="M9 8h6m-6 4h6"/></symbol>
@@ -44,6 +80,8 @@
       <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></symbol>
       <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.2 14.5A8.5 8.5 0 0 1 9.5 3.8a8.5 8.5 0 1 0 10.7 10.7Z"/></symbol>
       <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18 2 2 0 0 0 2-2c0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.2a1.5 1.5 0 0 1 1.5-1.5H16a5 5 0 0 0 5-5c0-4.4-4-7-9-7Z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/><circle cx="17" cy="11.5" r="1"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="8.8" cy="9.5" r="1.4"/><path d="m20.5 15.5-4.8-4.5-6.2 6-2.5-2.2-3.5 3.2"/></symbol>
     </svg>
 
     <main id="app" class="app-shell">
@@ -53,11 +91,17 @@
             <span class="brand-mark" aria-hidden="true">寸</span>
             <span class="brand-name">分寸账本</span>
           </div>
-          <button class="theme-toggle" type="button" data-theme-toggle aria-label="切换深色模式">
-            <svg class="icon theme-icon-sun"><use href="#i-sun"/></svg>
-            <svg class="icon theme-icon-moon"><use href="#i-moon"/></svg>
-            <span class="theme-toggle-text">深色模式</span>
-          </button>
+          <div class="auth-header-actions">
+            <button class="theme-toggle" type="button" data-open-theme aria-label="主题与特效设置">
+              <svg class="icon"><use href="#i-palette"/></svg>
+              <span>主题工坊</span>
+            </button>
+            <button class="theme-toggle" type="button" data-theme-toggle aria-label="切换深色模式">
+              <svg class="icon theme-icon-sun"><use href="#i-sun"/></svg>
+              <svg class="icon theme-icon-moon"><use href="#i-moon"/></svg>
+              <span class="theme-toggle-text">深色模式</span>
+            </button>
+          </div>
         </header>
 
         <div class="auth-layout">
@@ -125,7 +169,7 @@
             <ul class="auth-capabilities">
               <li><span>收支结构</span>精确到分保存，项目与内容分开记录</li>
               <li><span>家庭协作</span>邀请码建组，成员个人账本申请后只读共享</li>
-              <li><span>数据可迁移</span>标准 UTF-8 CSV 导入、导出与模板下载</li>
+              <li><span>个性定制</span>简约、单色、动漫、科技主题与自定义壁纸</li>
             </ul>
           </div>
 
@@ -227,11 +271,16 @@
           </section>
 
           <div class="sidebar-bottom">
-            <button class="theme-toggle sidebar-theme-toggle" type="button" data-theme-toggle aria-label="切换深色模式">
-              <svg class="icon theme-icon-sun"><use href="#i-sun"/></svg>
-              <svg class="icon theme-icon-moon"><use href="#i-moon"/></svg>
-              <span class="theme-toggle-text">深色模式</span>
-            </button>
+            <div class="sidebar-appearance-row">
+              <button class="theme-toggle sidebar-theme-btn" type="button" data-open-theme aria-label="打开主题与特效工坊">
+                <svg class="icon"><use href="#i-palette"/></svg>
+                <span>主题工坊</span>
+              </button>
+              <button class="icon-button sidebar-mode-btn" type="button" data-theme-toggle aria-label="切换深色模式" title="切换深色模式">
+                <svg class="icon theme-icon-sun"><use href="#i-sun"/></svg>
+                <svg class="icon theme-icon-moon"><use href="#i-moon"/></svg>
+              </button>
+            </div>
 
             <div class="sidebar-account">
               <span id="account-avatar" class="avatar">林</span>
@@ -267,6 +316,9 @@
                 <button id="household-ledger-tab" class="ledger-tab" data-scope="household" type="button" aria-pressed="false" hidden>家庭</button>
                 <button id="member-ledger-tab" class="ledger-tab" data-scope="member" type="button" aria-pressed="false" hidden>成员账本</button>
               </div>
+              <button class="icon-button mobile-only-action" type="button" data-open-theme aria-label="主题工坊" title="主题工坊">
+                <svg class="icon"><use href="#i-palette"/></svg>
+              </button>
               <button class="icon-button mobile-only-action" type="button" data-theme-toggle aria-label="切换深色模式" title="切换深色模式">
                 <svg class="icon theme-icon-sun"><use href="#i-sun"/></svg>
                 <svg class="icon theme-icon-moon"><use href="#i-moon"/></svg>
@@ -712,6 +764,113 @@
             </button>
           </div>
         </form>
+      </dialog>
+
+      <dialog id="theme-dialog" class="theme-dialog" aria-labelledby="theme-dialog-title">
+        <div class="theme-studio">
+          <div class="dialog-heading">
+            <div>
+              <h2 id="theme-dialog-title">主题与视觉工坊</h2>
+              <p>实时定制主题风格、单色色板、特效粒子与背景壁纸</p>
+            </div>
+            <button class="icon-button dialog-close" type="button" id="theme-close" aria-label="关闭" title="关闭">
+              <svg class="icon"><use href="#i-close"/></svg>
+            </button>
+          </div>
+
+          <div class="studio-section">
+            <div class="studio-section-head">
+              <h3>明暗外观</h3>
+              <span>支持浅色、深色或随系统切换</span>
+            </div>
+            <div class="studio-segmented" role="group" aria-label="明暗外观">
+              <button class="studio-seg-btn" type="button" data-appearance="system">跟随系统</button>
+              <button class="studio-seg-btn" type="button" data-appearance="light">浅色</button>
+              <button class="studio-seg-btn" type="button" data-appearance="dark">深色</button>
+            </div>
+          </div>
+
+          <div class="studio-section">
+            <div class="studio-section-head">
+              <h3>风格主题</h3>
+              <span>切换整体视觉语言与配色氛围</span>
+            </div>
+            <div id="theme-preset-grid" class="preset-grid"></div>
+          </div>
+
+          <div class="studio-section">
+            <div class="studio-section-head">
+              <h3>单色主题色板</h3>
+              <span>选择预设色或自定义任意主色</span>
+            </div>
+            <div class="mono-swatch-row">
+              <div id="mono-swatch-list" class="mono-swatches"></div>
+              <label class="color-picker-chip" title="自定义任意颜色">
+                <input id="mono-color-picker" type="color" value="#235d4b" aria-label="自定义主色调">
+                <span>自定义</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="studio-section">
+            <div class="studio-section-head">
+              <h3>动态特效</h3>
+              <span>所有特效均支持独立开关</span>
+            </div>
+            <div id="fx-mode-pills" class="fx-mode-pills"></div>
+            <div class="studio-toggles">
+              <label class="toggle-item">
+                <span>卡片鼠标聚光光晕</span>
+                <input id="fx-spotlight-toggle" type="checkbox" checked>
+              </label>
+              <label class="toggle-item">
+                <span>卡片毛玻璃通透质感</span>
+                <input id="fx-glass-toggle" type="checkbox" checked>
+              </label>
+              <label class="toggle-item">
+                <span>汇总数字滚动递增</span>
+                <input id="fx-number-toggle" type="checkbox" checked>
+              </label>
+            </div>
+          </div>
+
+          <div class="studio-section">
+            <div class="studio-section-head">
+              <h3>背景壁纸自定义</h3>
+              <span>支持内置艺术壁纸或上传本地图片</span>
+            </div>
+            <div class="wallpaper-actions-row">
+              <div id="builtin-wallpaper-list" class="wallpaper-presets"></div>
+              <div class="wallpaper-upload-btns">
+                <button id="wallpaper-upload-btn" class="button button-outline action-button" type="button">
+                  <svg class="icon"><use href="#i-image"/></svg>
+                  <span>上传本地壁纸</span>
+                </button>
+                <button id="wallpaper-clear-btn" class="button button-outline action-button" type="button" hidden>清除壁纸</button>
+                <input id="wallpaper-file" type="file" accept="image/*" hidden>
+              </div>
+            </div>
+            <div id="wallpaper-sliders" class="wallpaper-sliders" hidden>
+              <label class="slider-field">
+                <div><span>壁纸模糊度</span><strong id="wallpaper-blur-val">10px</strong></div>
+                <input id="wallpaper-blur" type="range" min="0" max="24" step="1" value="10">
+              </label>
+              <label class="slider-field">
+                <div><span>卡片不透明度</span><strong id="wallpaper-opacity-val">84%</strong></div>
+                <input id="wallpaper-opacity" type="range" min="55" max="96" step="1" value="84">
+              </label>
+              <label class="slider-field">
+                <div><span>壁纸压暗遮罩</span><strong id="wallpaper-dim-val">28%</strong></div>
+                <input id="wallpaper-dim" type="range" min="0" max="75" step="1" value="28">
+              </label>
+            </div>
+          </div>
+
+          <div class="dialog-actions">
+            <button id="theme-reset" class="button button-outline" type="button">恢复默认</button>
+            <button id="theme-done" class="button button-primary" type="button">完成</button>
+          </div>
+        </div>
       </dialog>
 
       <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">

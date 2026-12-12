@@ -1,3 +1,17 @@
+import {
+  BUILTIN_WALLPAPERS,
+  FX_MODES,
+  MONO_COLORS,
+  THEME_PRESETS,
+  getThemeConfig,
+  initThemeStudio,
+  processWallpaperFile,
+  resetThemeConfig,
+  subscribeThemeChange,
+  toggleAppearanceQuick,
+  updateThemeConfig,
+} from './theme-studio.js';
+
 const query = (selector, parent = document) => parent.querySelector(selector);
 const all = (selector) => [...document.querySelectorAll(selector)];
 const currency = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -46,65 +60,8 @@ const state = {
   overviewRequest: 0,
 };
 const profileLabels = { student: '学生账本', employee: '上班族账本', family: '家庭账本' };
-const THEME_STORAGE_KEY = 'fencun_theme';
-const darkMedia = window.matchMedia('(prefers-color-scheme: dark)');
 
-function resolveTheme(preference) {
-  if (preference === 'light' || preference === 'dark') return preference;
-  return darkMedia.matches ? 'dark' : 'light';
-}
-
-function applyTheme(preference) {
-  const root = document.documentElement;
-  if (preference === 'light' || preference === 'dark') {
-    root.dataset.theme = preference;
-  } else {
-    delete root.dataset.theme;
-  }
-  const resolved = resolveTheme(preference);
-  root.dataset.resolvedTheme = resolved;
-  const metaTheme = query('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', resolved === 'dark' ? '#0f1210' : '#f4f4f1');
-  const nextLabel = resolved === 'dark' ? '浅色模式' : '深色模式';
-  all('[data-theme-toggle]').forEach((button) => {
-    button.setAttribute('aria-label', `切换到${nextLabel}`);
-    button.title = `切换到${nextLabel}`;
-    const text = query('.theme-toggle-text', button);
-    if (text) text.textContent = nextLabel;
-  });
-}
-
-function initTheme() {
-  let saved = null;
-  try {
-    saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-  } catch {
-    saved = null;
-  }
-  applyTheme(saved);
-  darkMedia.addEventListener('change', () => {
-    let current = null;
-    try {
-      current = window.localStorage.getItem(THEME_STORAGE_KEY);
-    } catch {
-      current = null;
-    }
-    if (!current) applyTheme(null);
-  });
-}
-
-function toggleTheme() {
-  const current = document.documentElement.dataset.resolvedTheme === 'dark' ? 'dark' : 'light';
-  const next = current === 'dark' ? 'light' : 'dark';
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, next);
-  } catch {
-    // Ignore storage errors in restricted contexts
-  }
-  applyTheme(next);
-}
-
-initTheme();
+initThemeStudio();
 
 function scoped(path) {
   const [base, queryString = ''] = path.split('?');
@@ -366,6 +323,40 @@ function syncLedgerUi() {
   });
 }
 
+const numberAnimHandles = new WeakMap();
+
+function animateCurrency(element, targetCents, { signed = false } = {}) {
+  const previousHandle = numberAnimHandles.get(element);
+  if (previousHandle) window.cancelAnimationFrame(previousHandle);
+
+  const format = (cents) => {
+    const rounded = Math.round(cents);
+    const prefix = signed && rounded < 0 ? '−' : '';
+    return `${prefix}${money(Math.abs(rounded))}`;
+  };
+
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!getThemeConfig().numberAnim || reduceMotion || targetCents === 0) {
+    element.textContent = format(targetCents);
+    return;
+  }
+
+  const startTime = performance.now();
+  const duration = 420;
+  const step = (now) => {
+    const progress = Math.min(1, (now - startTime) / duration);
+    const eased = 1 - (1 - progress) ** 3;
+    element.textContent = format(targetCents * eased);
+    if (progress < 1) {
+      numberAnimHandles.set(element, window.requestAnimationFrame(step));
+    } else {
+      element.textContent = format(targetCents);
+      numberAnimHandles.delete(element);
+    }
+  };
+  numberAnimHandles.set(element, window.requestAnimationFrame(step));
+}
+
 async function refreshOverview() {
   const requestId = ++state.overviewRequest;
   try {
@@ -375,10 +366,10 @@ async function refreshOverview() {
     ]);
     if (requestId !== state.overviewRequest) return;
     state.dashboard = dashboard;
-    query('#stat-expenses').textContent = money(dashboard.summary.expenses);
-    query('#stat-income').textContent = money(dashboard.summary.income);
+    animateCurrency(query('#stat-expenses'), dashboard.summary.expenses);
+    animateCurrency(query('#stat-income'), dashboard.summary.income);
     const balance = query('#stat-balance');
-    balance.textContent = `${dashboard.summary.balance < 0 ? '−' : ''}${money(Math.abs(dashboard.summary.balance))}`;
+    animateCurrency(balance, dashboard.summary.balance, { signed: true });
     balance.classList.toggle('amount-expense', dashboard.summary.balance < 0);
     balance.classList.toggle('amount-income', dashboard.summary.balance > 0);
     query('#stat-expense-count').textContent = `${dashboard.summary.count} 笔记录`;
@@ -1200,8 +1191,188 @@ async function handleLogout() {
   }
 }
 
+function renderThemeStudio(cfg = getThemeConfig()) {
+  all('[data-appearance]').forEach((button) => {
+    button.classList.toggle('is-active', button.dataset.appearance === cfg.appearance);
+  });
+
+  const presetGrid = query('#theme-preset-grid');
+  presetGrid.replaceChildren();
+  for (const preset of THEME_PRESETS) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `preset-card${cfg.preset === preset.id ? ' is-active' : ''}`;
+    card.dataset.presetId = preset.id;
+
+    const top = document.createElement('div');
+    top.className = 'preset-card-top';
+    const title = document.createElement('strong');
+    title.textContent = preset.name;
+    const preview = document.createElement('span');
+    preview.className = 'preset-preview';
+    preview.dataset.p = preset.id;
+    preview.append(document.createElement('i'), document.createElement('i'));
+    top.append(title, preview);
+
+    const desc = document.createElement('p');
+    desc.textContent = preset.desc;
+    card.append(top, desc);
+    presetGrid.append(card);
+  }
+
+  const swatchList = query('#mono-swatch-list');
+  swatchList.replaceChildren();
+  for (const swatch of MONO_COLORS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    const active = cfg.preset === 'mono' && cfg.monoColor.toLowerCase() === swatch.hex.toLowerCase();
+    button.className = `mono-swatch${active ? ' is-active' : ''}`;
+    button.dataset.monoHex = swatch.hex;
+    const dot = document.createElement('span');
+    dot.className = 'mono-swatch-dot';
+    dot.style.background = swatch.hex;
+    const label = document.createElement('span');
+    label.textContent = swatch.name;
+    button.append(dot, label);
+    swatchList.append(button);
+  }
+  query('#mono-color-picker').value = cfg.monoColor || '#235d4b';
+
+  const fxPills = query('#fx-mode-pills');
+  fxPills.replaceChildren();
+  for (const fx of FX_MODES) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `fx-pill${cfg.fxMode === fx.id ? ' is-active' : ''}`;
+    button.dataset.fxMode = fx.id;
+    button.textContent = fx.name;
+    fxPills.append(button);
+  }
+
+  query('#fx-spotlight-toggle').checked = Boolean(cfg.spotlight);
+  query('#fx-glass-toggle').checked = Boolean(cfg.glass);
+  query('#fx-number-toggle').checked = Boolean(cfg.numberAnim);
+
+  const wpList = query('#builtin-wallpaper-list');
+  wpList.replaceChildren();
+  for (const wp of BUILTIN_WALLPAPERS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `wallpaper-pill${cfg.wallpaperType === wp.id ? ' is-active' : ''}`;
+    button.dataset.wallpaperId = wp.id;
+    button.textContent = wp.name;
+    wpList.append(button);
+  }
+
+  const hasWallpaper = cfg.wallpaperType && cfg.wallpaperType !== 'none';
+  query('#wallpaper-clear-btn').hidden = !hasWallpaper;
+  query('#wallpaper-sliders').hidden = !hasWallpaper;
+  query('#wallpaper-blur').value = String(cfg.wallpaperBlur ?? 10);
+  query('#wallpaper-blur-val').textContent = `${cfg.wallpaperBlur ?? 10}px`;
+  query('#wallpaper-opacity').value = String(cfg.wallpaperOpacity ?? 84);
+  query('#wallpaper-opacity-val').textContent = `${cfg.wallpaperOpacity ?? 84}%`;
+  query('#wallpaper-dim').value = String(cfg.wallpaperDim ?? 28);
+  query('#wallpaper-dim-val').textContent = `${cfg.wallpaperDim ?? 28}%`;
+}
+
+function bindThemeStudio() {
+  const dialog = query('#theme-dialog');
+  renderThemeStudio();
+  subscribeThemeChange((cfg) => renderThemeStudio(cfg));
+
+  all('[data-open-theme]').forEach((button) => {
+    button.addEventListener('click', () => {
+      renderThemeStudio();
+      dialog.showModal();
+    });
+  });
+
+  query('#theme-close').addEventListener('click', () => dialog.close());
+  query('#theme-done').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+
+  all('[data-appearance]').forEach((button) => {
+    button.addEventListener('click', () => updateThemeConfig({ appearance: button.dataset.appearance }));
+  });
+
+  query('#theme-preset-grid').addEventListener('click', (event) => {
+    const card = event.target.closest('[data-preset-id]');
+    if (card) updateThemeConfig({ preset: card.dataset.presetId });
+  });
+
+  query('#mono-swatch-list').addEventListener('click', (event) => {
+    const swatch = event.target.closest('[data-mono-hex]');
+    if (swatch) updateThemeConfig({ preset: 'mono', monoColor: swatch.dataset.monoHex });
+  });
+
+  query('#mono-color-picker').addEventListener('input', (event) => {
+    updateThemeConfig({ preset: 'mono', monoColor: event.currentTarget.value });
+  });
+
+  query('#fx-mode-pills').addEventListener('click', (event) => {
+    const pill = event.target.closest('[data-fx-mode]');
+    if (pill) updateThemeConfig({ fxMode: pill.dataset.fxMode });
+  });
+
+  query('#fx-spotlight-toggle').addEventListener('change', (event) => {
+    updateThemeConfig({ spotlight: event.currentTarget.checked });
+  });
+  query('#fx-glass-toggle').addEventListener('change', (event) => {
+    updateThemeConfig({ glass: event.currentTarget.checked });
+  });
+  query('#fx-number-toggle').addEventListener('change', (event) => {
+    updateThemeConfig({ numberAnim: event.currentTarget.checked });
+  });
+
+  query('#builtin-wallpaper-list').addEventListener('click', (event) => {
+    const pill = event.target.closest('[data-wallpaper-id]');
+    if (!pill) return;
+    const id = pill.dataset.wallpaperId;
+    updateThemeConfig({ wallpaperType: id, ...(id === 'none' ? { wallpaperData: '' } : {}) });
+  });
+
+  query('#wallpaper-upload-btn').addEventListener('click', () => query('#wallpaper-file').click());
+  query('#wallpaper-file').addEventListener('change', async (event) => {
+    const input = event.currentTarget;
+    const [file] = input.files;
+    if (!file) return;
+    try {
+      const dataUrl = await processWallpaperFile(file);
+      updateThemeConfig({ wallpaperType: 'custom', wallpaperData: dataUrl });
+      toast('自定义壁纸已应用。');
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      input.value = '';
+    }
+  });
+
+  query('#wallpaper-clear-btn').addEventListener('click', () => {
+    updateThemeConfig({ wallpaperType: 'none', wallpaperData: '' });
+    toast('已清除壁纸。');
+  });
+
+  query('#wallpaper-blur').addEventListener('input', (event) => {
+    updateThemeConfig({ wallpaperBlur: Number(event.currentTarget.value) });
+  });
+  query('#wallpaper-opacity').addEventListener('input', (event) => {
+    updateThemeConfig({ wallpaperOpacity: Number(event.currentTarget.value) });
+  });
+  query('#wallpaper-dim').addEventListener('input', (event) => {
+    updateThemeConfig({ wallpaperDim: Number(event.currentTarget.value) });
+  });
+
+  query('#theme-reset').addEventListener('click', () => {
+    resetThemeConfig();
+    toast('已恢复默认主题设置。');
+  });
+}
+
 function bindEvents() {
-  all('[data-theme-toggle]').forEach((button) => button.addEventListener('click', toggleTheme));
+  all('[data-theme-toggle]').forEach((button) => button.addEventListener('click', toggleAppearanceQuick));
+  bindThemeStudio();
   all('[data-auth-mode]').forEach((button) => {
     button.addEventListener('click', () => setAuthMode(button.dataset.authMode === 'register'));
   });
