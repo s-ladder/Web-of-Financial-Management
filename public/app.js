@@ -2512,6 +2512,11 @@ function bindEvents() {
     searchKbd.textContent = '⌘ F';
   }
   window.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n' && !query('#workspace').hidden && state.ledgerScope !== 'member') {
+      event.preventDefault();
+      openEntry();
+      return;
+    }
     if (query('#transactions-view').hidden) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
       event.preventDefault();
@@ -2522,6 +2527,27 @@ function bindEvents() {
       query('#record-search').focus();
     }
   });
+}
+
+async function initDesktopBridge() {
+  const bridge = window.fencunDesktop;
+  const bar = query('#desktop-titlebar');
+  if (!bridge || !bar) return;
+  bar.hidden = false;
+  try {
+    const info = await bridge.getInfo();
+    const badge = query('#desktop-mode-badge');
+    if (badge) {
+      badge.textContent = info.mode === 'cloud' ? '云端同步 · myfinancial3942.site' : '本地离线';
+    }
+    all('[data-desktop-mode]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.desktopMode === info.mode);
+    });
+  } catch { /* ignore */ }
+  all('[data-desktop-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => bridge.switchMode(btn.dataset.desktopMode));
+  });
+  query('#desktop-data-dir')?.addEventListener('click', () => bridge.openDataDir());
 }
 
 const ONBOARDING_STEPS = [
@@ -2621,6 +2647,7 @@ function bindOnboardingEvents() {
 async function start() {
   bindEvents();
   bindOnboardingEvents();
+  initDesktopBridge();
   const coldStartTimer = window.setTimeout(() => {
     const label = query('#boot-loader-text');
     if (label && !query('#boot-loader')?.hidden) {

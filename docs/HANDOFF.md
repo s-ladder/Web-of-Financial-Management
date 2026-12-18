@@ -30,6 +30,7 @@
 - 主题与视觉工坊（`public/theme-studio.js`、`public/theme-boot.js`）：支持零闪烁首屏引导、素雅简约/纯粹单色/樱落星海（动漫）/量子科技四大主题缩略预览、任意单色取色器、内置与本地上传自定义壁纸、动态粒子画布、卡片聚光光晕与汇总数字滚动递增动画。
 - Material 3 交互打磨：首屏灰色旋转加载圈（含冷启动提示）、顶栏细线进度条、按钮提交 Spinner、骨架屏占位、Snackbar 关闭动效、密码显隐切换与表单内联校验、月份步进器、明细表头排序、移动端卡片化明细列表、走势图垂直准星联合浮层以及游客/只读上下文横幅。
 - 新增功能上线：首次登录分步新手指引（点击空白处关闭/跳过）、家庭只读授权成员点评面板、总览“按周”最近 8 周收支走势比较、按近 7 天/本周/本月/全年导出 CSV、未绑定安全密钥旧账户登录后引导及管理员命令行重置脚本 `pnpm reset-password`（`server/reset-password.js`）。
+- Windows 桌面版客户端（`desktop/`，Electron 35）：内置 Node 22.16.0 + `node:sqlite` 支持本地离线账本（数据存 `%APPDATA%\分寸账本\fencun-ledger.sqlite`），并支持标题栏一键切换至线上 `https://myfinancial3942.site/`；适配无边框原生窗口按钮与主题颜色联动、Windows 滚动条样式、`Ctrl+N` 快捷键与原生保存对话框，已产出便携版与安装版 `.exe`。
 - 安全加固：登录页找回密码接口统一返回 401 防邮箱枚举、每 IP 全局限流与注册限流、`/api/*` 禁用缓存（`Cache-Control: no-store`）、`Strict-Transport-Security`（生产）、`Permissions-Policy`、`Cross-Origin-Opener-Policy`、`Cross-Origin-Resource-Policy` 与 `Origin: null` 拦截。
 - 图表悬停 Tooltip 与页面内自定义确认弹窗（替换原生 `window.confirm`）。
 - 账户与安全治理：`GET /api/health` 数据库探活、同源与 `Sec-Fetch-Site` 跨站写请求（CSRF）防护、账本访问申请取消（pending）与授权撤销（approved）、`audit_logs` 家庭组与成员只读访问审计日志、7 天以上无活跃会话游客自动清理，以及登录态账户资料/分类模板修改、密码修改（同时失效旧会话）与账户永久注销。

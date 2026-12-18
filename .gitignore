@@ -6,3 +6,6 @@ data/
 *.sqlite-shm
 *.sqlite-wal
 .neon
+desktop/node_modules/
+desktop/dist/
+desktop/staged/

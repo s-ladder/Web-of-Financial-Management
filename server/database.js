@@ -215,7 +215,11 @@ const postgresSchema = `
   CREATE INDEX IF NOT EXISTS ledger_comments_target ON ledger_comments(household_id, target_user_id, id DESC);
 `;
 
-export async function createDatabase(databasePath, { seedDemo = false, databaseUrl = process.env.DATABASE_URL } = {}) {
+export async function createDatabase(databasePath, {
+  seedDemo = false,
+  databaseUrl = process.env.DATABASE_URL,
+  allowLocalSqlite = false,
+} = {}) {
   if (databaseUrl) {
     const pool = new Pool({ connectionString: databaseUrl, max: 5, connectionTimeoutMillis: 10_000 });
     pool.on('error', (error) => {
@@ -237,7 +241,7 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
     }
   }
 
-  if (process.env.NODE_ENV === 'production') {
+  if (process.env.NODE_ENV === 'production' && !allowLocalSqlite) {
     throw new Error('Set DATABASE_URL to a persistent PostgreSQL database before starting in production.');
   }
   if (databasePath !== ':memory:') mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true });

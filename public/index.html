@@ -92,6 +92,21 @@
     </svg>
 
     <main id="app" class="app-shell">
+      <div id="desktop-titlebar" class="desktop-titlebar" hidden>
+        <div class="desktop-titlebar-left">
+          <span class="desktop-brand-dot" aria-hidden="true">寸</span>
+          <span class="desktop-title-text">分寸账本</span>
+          <span id="desktop-mode-badge" class="desktop-mode-badge">本地离线</span>
+        </div>
+        <div class="desktop-titlebar-actions">
+          <div class="desktop-mode-switch" role="group" aria-label="运行模式切换">
+            <button class="desktop-mode-btn is-active" type="button" data-desktop-mode="local" title="数据保存在本机 SQLite，无需联网">本地离线</button>
+            <button class="desktop-mode-btn" type="button" data-desktop-mode="cloud" title="连接云端账本 myfinancial3942.site">云端同步</button>
+          </div>
+          <button id="desktop-data-dir" class="desktop-title-btn" type="button" title="打开本地数据文件夹">数据目录</button>
+        </div>
+      </div>
+
       <div id="boot-loader" class="boot-loader" role="status" aria-live="polite">
         <div class="boot-loader-card">
           <svg class="m3-spinner" viewBox="0 0 48 48" aria-hidden="true">

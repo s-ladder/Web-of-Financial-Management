@@ -328,9 +328,12 @@ export async function createApp({
   databasePath = process.env.DATABASE_PATH || path.join(projectRoot, 'data', 'ledger.sqlite'),
   databaseUrl = process.env.DATABASE_URL,
   demoMode = process.env.NODE_ENV !== 'production' && process.env.DISABLE_DEMO !== 'true',
+  allowLocalSqlite = false,
+  publicDir = publicDirectory,
 } = {}) {
   const app = express();
-  const db = await createDatabase(databasePath, { seedDemo: demoMode, databaseUrl });
+  const db = await createDatabase(databasePath, { seedDemo: demoMode, databaseUrl, allowLocalSqlite });
+  const isHttpsProd = process.env.NODE_ENV === 'production' && !allowLocalSqlite;
   const loginAttempts = new Map();
   const ipAuthAttempts = new Map();
   const registerAttempts = new Map();
@@ -347,7 +350,7 @@ export async function createApp({
 
   app.locals.database = db;
   app.disable('x-powered-by');
-  if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
+  if (isHttpsProd) app.set('trust proxy', 1);
   app.use(compressionMiddleware);
   app.use((req, res, next) => {
     const headers = {
@@ -359,7 +362,7 @@ export async function createApp({
       'Cross-Origin-Resource-Policy': 'same-origin',
       'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
     };
-    if (process.env.NODE_ENV === 'production') {
+    if (isHttpsProd) {
       headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
     }
     res.set(headers);
@@ -461,14 +464,14 @@ export async function createApp({
     const tokenHash = hashSessionToken(token);
     await db.run('DELETE FROM sessions WHERE expires_at <= ?', Date.now());
     await db.run('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', tokenHash, userId, expiresAt);
-    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    const secure = isHttpsProd ? '; Secure' : '';
     res.setHeader('Set-Cookie', `${sessionCookie}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${sessionDuration / 1000}${secure}`);
   }
 
   async function clearSession(req, res) {
     const token = cookieValue(req.headers.cookie, sessionCookie);
     if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', hashSessionToken(token));
-    res.setHeader('Set-Cookie', `${sessionCookie}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`);
+    res.setHeader('Set-Cookie', `${sessionCookie}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${isHttpsProd ? '; Secure' : ''}`);
   }
 
   async function requireUser(req, res, next) {
@@ -1690,7 +1693,7 @@ export async function createApp({
   });
 
   app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在。' }));
-  app.use(express.static(publicDirectory, {
+  app.use(express.static(publicDir, {
     index: 'index.html',
     dotfiles: 'deny',
     maxAge: '1h',

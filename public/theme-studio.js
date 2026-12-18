@@ -300,6 +300,12 @@ export function applyThemeConfig() {
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) metaTheme.setAttribute('content', metaColors[config.preset] || metaColors.minimal);
 
+  window.fencunDesktop?.setTitleBarTheme?.({
+    isDark,
+    color: metaColors[config.preset] || metaColors.minimal,
+    symbolColor: isDark ? '#e6edf3' : '#1f2328',
+  });
+
   const nextLabel = isDark ? '浅色模式' : '深色模式';
   document.querySelectorAll('[data-theme-toggle]').forEach((button) => {
     button.setAttribute('aria-label', `切换到${nextLabel}`);

@@ -1,0 +1,72 @@
+{
+  "name": "fencun-desktop",
+  "version": "1.0.0",
+  "description": "分寸账本 Windows 桌面客户端（支持本地离线 SQLite 与线上云端同步）",
+  "private": true,
+  "type": "module",
+  "main": "main.js",
+  "author": "Fencun Ledger",
+  "scripts": {
+    "prepare-app": "node scripts/prepare.mjs",
+    "start": "node scripts/prepare.mjs && electron .",
+    "pack": "node scripts/prepare.mjs && electron-builder --win --x64 --dir",
+    "dist": "node scripts/prepare.mjs && electron-builder --win --x64"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "site.myfinancial3942.fencun",
+    "productName": "分寸账本",
+    "copyright": "Copyright © 2026 Fencun Ledger",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.js",
+      "preload.cjs",
+      "package.json",
+      "assets/**/*",
+      "staged/**/*",
+      "!dist/**/*"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "staged/public/**/*"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "分寸账本-Portable-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "分寸账本",
+      "artifactName": "分寸账本-Setup-${version}.exe"
+    }
+  }
+}
