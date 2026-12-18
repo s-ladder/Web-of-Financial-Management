@@ -684,3 +684,89 @@ test('csrf origin check, health endpoint, and account management flows work end-
   });
   assert.equal(loginAfterDelete.response.status, 401);
 });
+
+test('amount precision, recent cap, invite visibility, account rate limit, gzip, and sqlite cascade work', async (t) => {
+  const server = await launch(t);
+  const ownerCookie = await register(server, '户主甲', 'precision-owner@example.com', 'family');
+  const memberCookie = await register(server, '成员乙', 'precision-member@example.com', 'student');
+
+  // D4: exact cent parsing (1.005 -> 101, "19.99" -> 1999)
+  const todayStr = localDate();
+  for (const [idx, amt] of [1.005, '1.005', '19.99', 10, 20, 30].entries()) {
+    const res = await server.request('/api/transactions', {
+      cookie: ownerCookie,
+      method: 'POST',
+      body: { kind: 'expense', amount: amt, category: '餐饮', occurredOn: todayStr, project: `item-${idx}` },
+    });
+    assert.equal(res.response.status, 201);
+    if (idx < 2) assert.equal(res.payload.amount, 101);
+    if (idx === 2) assert.equal(res.payload.amount, 1999);
+  }
+
+  // U5: dashboard returns max 5 recent transactions
+  const dash = await server.request(`/api/dashboard?month=${todayStr.slice(0, 7)}`, { cookie: ownerCookie });
+  assert.equal(dash.response.status, 200);
+  assert.equal(dash.payload.recent.length, 5);
+
+  // S3: household inviteCode only exposed to owner
+  const hh = await server.request('/api/household', {
+    cookie: ownerCookie,
+    method: 'POST',
+    body: { name: '权限验证组' },
+  });
+  assert.equal(hh.response.status, 201);
+  assert.match(hh.payload.household.inviteCode, /^[A-F0-9]{10}$/);
+
+  const joined = await server.request('/api/household/join', {
+    cookie: memberCookie,
+    method: 'POST',
+    body: { inviteCode: hh.payload.household.inviteCode },
+  });
+  assert.equal(joined.response.status, 200);
+  assert.equal(joined.payload.household.inviteCode, null);
+
+  // S1: password endpoint rate limited after 10 wrong attempts
+  for (let i = 0; i < 10; i += 1) {
+    const wrong = await server.request('/api/account/password', {
+      cookie: memberCookie,
+      method: 'POST',
+      body: { currentPassword: 'WrongPassword1', newPassword: 'ValidPass2026!' },
+    });
+    assert.equal(wrong.response.status, 401);
+  }
+  const throttled = await server.request('/api/account/password', {
+    cookie: memberCookie,
+    method: 'POST',
+    body: { currentPassword: 'WrongPassword1', newPassword: 'ValidPass2026!' },
+  });
+  assert.equal(throttled.response.status, 429);
+
+  // U8/S5: gzip compression on large JS assets
+  const asset = await server.request('/app.js', { headers: { 'Accept-Encoding': 'gzip' } });
+  assert.equal(asset.response.status, 200);
+  assert.equal(asset.response.headers.get('content-encoding'), 'gzip');
+  assert.match(asset.payload, /openModalDialog/);
+
+  // D6: verify household cascade deletion on legacy SQLite without ON DELETE CASCADE
+  const dir = mkdtempSync(path.join(tmpdir(), 'fencun-fk-'));
+  const dbPath = path.join(dir, 'legacy-fk.sqlite');
+  const legacy = new DatabaseSync(dbPath);
+  legacy.exec(`
+    CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL, password_salt TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+    CREATE TABLE households (id INTEGER PRIMARY KEY, name TEXT NOT NULL, invite_code TEXT NOT NULL UNIQUE, created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE transactions (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, household_id INTEGER REFERENCES households(id), kind TEXT NOT NULL, amount INTEGER NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', occurred_on TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (1, '旧用户', 'fk@example.com', 'h', 's');
+    INSERT INTO households (id, name, invite_code, created_by) VALUES (10, '旧家庭', 'AABBCCDDEE', 1);
+    INSERT INTO transactions (id, user_id, household_id, kind, amount, category, note, occurred_on) VALUES (1, 1, 10, 'expense', 500, '餐饮', '旧家庭流水', '2026-11-15');
+  `);
+  legacy.close();
+  const migratedApp = await createApp({ databasePath: dbPath, demoMode: false });
+  t.after(async () => {
+    migratedApp.locals.database.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await migratedApp.locals.database.run('DELETE FROM households WHERE id = ?', 10);
+  const orphan = await migratedApp.locals.database.get('SELECT id FROM transactions WHERE id = ?', 1);
+  assert.equal(orphan, undefined);
+});

@@ -1,6 +1,7 @@
 import express from 'express';
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { createGzip } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { allCategories, categoriesForProfile, createDatabase, profileTypes } from './database.js';
@@ -58,12 +59,33 @@ function monthRange(month) {
   };
 }
 
+function parseAmountCents(raw) {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw <= 0 || raw > 100000000) return NaN;
+    return Math.round((raw + 1e-9) * 100);
+  }
+  if (typeof raw === 'string') {
+    const cleaned = raw.trim().replace(/[￥¥,\s]/g, '');
+    const match = /^(0|[1-9]\d*)(?:\.(\d+))?$/.exec(cleaned);
+    if (!match) return NaN;
+    const yuan = Number(match[1]);
+    const frac = (match[2] || '').padEnd(3, '0');
+    const cents = yuan * 100 + Number(frac.slice(0, 2)) + (Number(frac[2]) >= 5 ? 1 : 0);
+    if (!Number.isSafeInteger(cents) || cents < 1 || cents > 10000000000) return NaN;
+    return cents;
+  }
+  return NaN;
+}
+
 function safeTransaction(input) {
   if (!input || !['expense', 'income'].includes(input.kind)) return { error: '请选择收入或支出。' };
-  const amount = Number(input.amount);
-  if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000) return { error: '金额需大于 0 且不超过 1 亿元。' };
-  const amountCents = Math.round(amount * 100);
-  if (amountCents < 1) return { error: '金额至少为 0.01 元。' };
+  const amountCents = parseAmountCents(input.amount);
+  if (!Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 10000000000) {
+    if (Number.isFinite(Number(input.amount)) && Number(input.amount) > 0 && Number(input.amount) < 0.01) {
+      return { error: '金额至少为 0.01 元。' };
+    }
+    return { error: '金额需大于 0 且不超过 1 亿元。' };
+  }
 
   const categoryList = allCategories()[input.kind];
   if (!categoryList.includes(input.category)) return { error: '请选择有效的分类。' };
@@ -142,7 +164,73 @@ function parseCsv(text) {
 function amountFromCsv(value) {
   const cleaned = value.trim().replace(/[￥¥,\s]/g, '');
   if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(cleaned)) return NaN;
-  return Number(cleaned);
+  return cleaned;
+}
+
+function compressionMiddleware(req, res, next) {
+  if (req.method === 'HEAD') return next();
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (!/\bgzip\b/i.test(acceptEncoding)) return next();
+
+  const origWrite = res.write.bind(res);
+  const origEnd = res.end.bind(res);
+  let decided = false;
+  let encoder = null;
+
+  const decide = (chunk) => {
+    if (decided) return;
+    decided = true;
+    const contentType = String(res.getHeader('Content-Type') || '');
+    const lengthHeader = res.getHeader('Content-Length');
+    const bodySize = lengthHeader !== undefined
+      ? Number(lengthHeader)
+      : (chunk && typeof chunk !== 'function' ? Buffer.byteLength(chunk) : 0);
+    const compressible = /(?:^text\/|application\/(?:json|javascript)|image\/svg\+xml)/i.test(contentType);
+    if (
+      res.statusCode < 200
+      || res.statusCode === 204
+      || res.statusCode === 304
+      || res.getHeader('Content-Encoding')
+      || !compressible
+      || (Number.isFinite(bodySize) && bodySize < 1024)
+    ) {
+      return;
+    }
+    res.removeHeader('Content-Length');
+    res.setHeader('Content-Encoding', 'gzip');
+    res.append('Vary', 'Accept-Encoding');
+    encoder = createGzip({ level: 6 });
+    let socketBlocked = false;
+    encoder.on('data', (out) => {
+      if (origWrite(out) === false) socketBlocked = true;
+    });
+    encoder.on('drain', () => {
+      if (!socketBlocked) res.emit('drain');
+    });
+    res.on('drain', () => {
+      socketBlocked = false;
+    });
+    encoder.on('end', () => { origEnd(); });
+    encoder.on('error', () => { origEnd(); });
+  };
+
+  res.write = (chunk, encoding, callback) => {
+    decide(chunk);
+    if (encoder) return encoder.write(chunk, encoding, callback);
+    return origWrite(chunk, encoding, callback);
+  };
+  res.end = (chunk, encoding, callback) => {
+    decide(typeof chunk === 'function' ? null : chunk);
+    if (encoder) {
+      if (typeof chunk === 'function') {
+        callback = chunk;
+        chunk = undefined;
+      }
+      return encoder.end(chunk, encoding, callback);
+    }
+    return origEnd(chunk, encoding, callback);
+  };
+  return next();
 }
 
 export async function createApp({
@@ -155,14 +243,18 @@ export async function createApp({
   const loginAttempts = new Map();
   const guestAttempts = new Map();
   const joinAttempts = new Map();
+  const accountAttempts = new Map();
+  const accessRequestAttempts = new Map();
   const recentViewAudit = new Map();
   const authLimiterWindow = 15 * 60 * 1000;
   const guestRetentionMs = 7 * 24 * 60 * 60 * 1000;
+  const auditRetentionMs = 180 * 24 * 60 * 60 * 1000;
   let lastGuestCleanup = 0;
 
   app.locals.database = db;
   app.disable('x-powered-by');
   if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
+  app.use(compressionMiddleware);
   app.use((req, res, next) => {
     res.set({
       'X-Content-Type-Options': 'nosniff',
@@ -214,7 +306,23 @@ export async function createApp({
     lastGuestCleanup = now;
     try {
       await db.run('DELETE FROM sessions WHERE expires_at <= ?', now);
+      const auditCutoff = formatUtcTimestamp(now - auditRetentionMs);
+      await db.run('DELETE FROM audit_logs WHERE created_at < ?', auditCutoff);
       const cutoff = formatUtcTimestamp(now - retentionMs);
+      await db.run(`
+        DELETE FROM audit_logs
+        WHERE actor_id IN (
+          SELECT id FROM users
+          WHERE is_guest = TRUE
+            AND created_at < ?
+            AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = users.id AND s.expires_at > ?)
+        ) OR target_id IN (
+          SELECT id FROM users
+          WHERE is_guest = TRUE
+            AND created_at < ?
+            AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = users.id AND s.expires_at > ?)
+        )
+      `, cutoff, now, cutoff, now);
       const result = await db.run(`
         DELETE FROM users
         WHERE is_guest = TRUE
@@ -390,6 +498,7 @@ export async function createApp({
     return {
       ...household,
       id: Number(household.id),
+      inviteCode: household.role === 'owner' ? household.inviteCode : null,
       members: members.map((member) => ({ ...member, id: Number(member.id), access: accessFor(member.id) })),
       accessRequests: {
         incoming: accessRows.filter((request) => Number(request.targetId) === Number(userId)).map(compactRequest),
@@ -471,6 +580,26 @@ export async function createApp({
     incrementRateLimit(loginAttempts, authAttemptKey(req));
   }
 
+  function accountAttemptKey(req) {
+    return `${req.ip || 'unknown'}:${req.user?.id || 0}`;
+  }
+
+  function rateLimitAccount(req, res, next) {
+    if (!checkRateLimit(accountAttempts, accountAttemptKey(req), 10)) {
+      return res.status(429).json({ error: '账户安全操作过于频繁，请 15 分钟后再试。' });
+    }
+    return next();
+  }
+
+  function rateLimitAccessRequest(req, res, next) {
+    const key = `${req.ip || 'unknown'}:${req.user?.id || 0}`;
+    if (!checkRateLimit(accessRequestAttempts, key, 30)) {
+      return res.status(429).json({ error: '访问申请过于频繁，请稍后再试。' });
+    }
+    incrementRateLimit(accessRequestAttempts, key);
+    return next();
+  }
+
   app.get('/api/config', (_req, res) => res.json({ demoMode }));
 
   app.get('/api/health', async (_req, res) => {
@@ -521,7 +650,7 @@ export async function createApp({
   app.post('/api/auth/login', rateLimitAuth, async (req, res) => {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const row = await db.get('SELECT id, name, email, profile_type AS "profileType", is_guest AS "isGuest", password_hash, password_salt FROM users WHERE email = ?', email);
+    const row = await db.get('SELECT id, name, email, profile_type AS "profileType", is_guest AS "isGuest", password_hash, password_salt FROM users WHERE lower(email) = ?', email);
     const salt = row?.password_salt ?? '0'.repeat(32);
     const storedHash = row?.password_hash ?? '0'.repeat(128);
     const attemptedHash = (await scrypt(password.slice(0, 72), salt, 64)).toString('hex');
@@ -567,7 +696,8 @@ export async function createApp({
     return res.status(204).end();
   });
 
-  app.patch('/api/account/profile', requireUser, requireRegisteredUser, async (req, res) => {
+  app.patch('/api/account/profile', requireUser, requireRegisteredUser, rateLimitAccount, async (req, res) => {
+    incrementRateLimit(accountAttempts, accountAttemptKey(req));
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     const profileType = typeof req.body?.profileType === 'string' && profileTypes[req.body.profileType] ? req.body.profileType : '';
     if (name.length < 2 || name.length > 32) return res.status(400).json({ error: '昵称需为 2 到 32 个字。' });
@@ -577,7 +707,7 @@ export async function createApp({
     return res.json({ user: publicUser(updated) });
   });
 
-  app.post('/api/account/password', requireUser, requireRegisteredUser, async (req, res) => {
+  app.post('/api/account/password', requireUser, requireRegisteredUser, rateLimitAccount, async (req, res) => {
     const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
     const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
     if (!passwordPolicy.test(newPassword)) {
@@ -587,8 +717,10 @@ export async function createApp({
     if (!row) return res.status(401).json({ error: '登录已失效。' });
     const attemptedHash = (await scrypt(currentPassword.slice(0, 72), row.password_salt, 64)).toString('hex');
     if (!timingSafeEqual(Buffer.from(attemptedHash, 'hex'), Buffer.from(row.password_hash, 'hex'))) {
+      incrementRateLimit(accountAttempts, accountAttemptKey(req));
       return res.status(401).json({ error: '当前密码不正确。' });
     }
+    accountAttempts.delete(accountAttemptKey(req));
     const salt = randomBytes(16).toString('hex');
     const passwordHash = (await scrypt(newPassword, salt, 64)).toString('hex');
     const currentToken = cookieValue(req.headers.cookie, sessionCookie);
@@ -599,14 +731,16 @@ export async function createApp({
     return res.json({ ok: true });
   });
 
-  app.delete('/api/account', requireUser, requireRegisteredUser, async (req, res) => {
+  app.delete('/api/account', requireUser, requireRegisteredUser, rateLimitAccount, async (req, res) => {
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const row = await db.get('SELECT password_hash, password_salt FROM users WHERE id = ?', req.user.id);
     if (!row) return res.status(401).json({ error: '登录已失效。' });
     const attemptedHash = (await scrypt(password.slice(0, 72), row.password_salt, 64)).toString('hex');
     if (!timingSafeEqual(Buffer.from(attemptedHash, 'hex'), Buffer.from(row.password_hash, 'hex'))) {
+      incrementRateLimit(accountAttempts, accountAttemptKey(req));
       return res.status(401).json({ error: '密码验证未通过。' });
     }
+    accountAttempts.delete(accountAttemptKey(req));
     const membership = await db.get('SELECT household_id AS "householdId", role FROM household_members WHERE user_id = ?', req.user.id);
     if (membership?.role === 'owner') {
       const countRow = await db.get('SELECT COUNT(*) AS count FROM household_members WHERE household_id = ?', membership.householdId);
@@ -715,7 +849,7 @@ export async function createApp({
     return res.json({ household: await householdDetails(req.user.id) });
   });
 
-  app.post('/api/household/access-requests', requireUser, requireRegisteredUser, async (req, res) => {
+  app.post('/api/household/access-requests', requireUser, requireRegisteredUser, rateLimitAccessRequest, async (req, res) => {
     const targetId = Number(req.body?.targetUserId);
     if (!Number.isSafeInteger(targetId) || targetId < 1 || targetId === req.user.id) {
       return res.status(400).json({ error: '请选择有效的家庭成员。' });
@@ -892,7 +1026,7 @@ export async function createApp({
           COALESCE(NULLIF(project, ''), note, '') AS note, occurred_on AS "occurredOn",
           (SELECT name FROM users WHERE users.id = transactions.user_id) AS "createdBy"
         FROM transactions WHERE ${ledgerCondition} AND occurred_on >= ? AND occurred_on < ?
-        ORDER BY occurred_on DESC, id DESC LIMIT 7
+        ORDER BY occurred_on DESC, id DESC LIMIT 5
       `, ledgerValue, monthStart, nextMonthStart),
     ]);
     const dailyByDate = new Map(dailyRows.map((row) => [row.date, row]));

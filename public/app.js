@@ -176,6 +176,50 @@ function clearFormErrors(form, attrName) {
   });
 }
 
+const dialogPreviousFocus = new WeakMap();
+
+function openModalDialog(dialog, focusTarget = null) {
+  if (!dialog) return;
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (opener && !dialog.contains(opener)) dialogPreviousFocus.set(dialog, opener);
+  if (!dialog.dataset.focusRestoreBound) {
+    dialog.dataset.focusRestoreBound = 'true';
+    dialog.addEventListener('close', () => {
+      const target = dialogPreviousFocus.get(dialog);
+      dialogPreviousFocus.delete(dialog);
+      if (target && target.isConnected && !target.disabled && !target.closest('[hidden]')) {
+        window.requestAnimationFrame(() => target.focus());
+      }
+    });
+  }
+  dialog.showModal();
+  if (focusTarget) {
+    window.requestAnimationFrame(() => {
+      const el = typeof focusTarget === 'string' ? query(focusTarget, dialog) : focusTarget;
+      if (el && typeof el.focus === 'function') el.focus();
+    });
+  }
+}
+
+function setupTablistKeyboard(containerSelector, tabSelector) {
+  const container = typeof containerSelector === 'string' ? query(containerSelector) : containerSelector;
+  if (!container) return;
+  container.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = [...container.querySelectorAll(tabSelector)].filter((tab) => !tab.hidden && !tab.disabled);
+    const currentIndex = tabs.indexOf(document.activeElement);
+    if (currentIndex < 0 || !tabs.length) return;
+    event.preventDefault();
+    let nextIndex = currentIndex;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = tabs.length - 1;
+    tabs[nextIndex].focus();
+    tabs[nextIndex].click();
+  });
+}
+
 function confirmAction(message, { title = '确认操作', confirmText = '确定', danger = false } = {}) {
   const dialog = query('#confirm-dialog');
   query('#confirm-title').textContent = title;
@@ -203,20 +247,32 @@ function confirmAction(message, { title = '确认操作', confirmText = '确定'
     cancelButton.addEventListener('click', onCancel);
     dialog.addEventListener('cancel', onCancel);
     dialog.addEventListener('click', onBackdrop);
-    dialog.showModal();
+    openModalDialog(dialog, cancelButton);
   });
 }
 
-function showChartTooltip(event, text) {
+function showChartTooltip(event, text, anchorEl = null) {
   const tooltip = query('#chart-tooltip');
   tooltip.textContent = text;
   tooltip.hidden = false;
   const padding = 12;
   const rect = tooltip.getBoundingClientRect();
-  let x = event.clientX + 12;
-  let y = event.clientY - rect.height - 10;
-  if (x + rect.width + padding > window.innerWidth) x = event.clientX - rect.width - 12;
-  if (y < padding) y = event.clientY + 14;
+  let clientX = event?.clientX;
+  let clientY = event?.clientY;
+  if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) {
+    const targetRect = (anchorEl || event?.currentTarget)?.getBoundingClientRect?.();
+    if (targetRect) {
+      clientX = targetRect.left + targetRect.width / 2;
+      clientY = targetRect.top + 8;
+    } else {
+      clientX = window.innerWidth / 2;
+      clientY = window.innerHeight / 2;
+    }
+  }
+  let x = clientX + 12;
+  let y = clientY - rect.height - 10;
+  if (x + rect.width + padding > window.innerWidth) x = clientX - rect.width - 12;
+  if (y < padding) y = clientY + 14;
   tooltip.style.left = `${Math.max(padding, x)}px`;
   tooltip.style.top = `${Math.max(padding, y)}px`;
 }
@@ -227,9 +283,15 @@ function hideChartTooltip() {
 }
 
 function attachChartTooltip(element, text) {
-  element.addEventListener('mouseenter', (event) => showChartTooltip(event, text));
-  element.addEventListener('mousemove', (event) => showChartTooltip(event, text));
+  element.addEventListener('mouseenter', (event) => showChartTooltip(event, text, element));
+  element.addEventListener('mousemove', (event) => showChartTooltip(event, text, element));
   element.addEventListener('mouseleave', hideChartTooltip);
+  element.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'mouse') {
+      event.stopPropagation();
+      showChartTooltip(event, text, element);
+    }
+  });
 }
 
 function setAuthMode(registering) {
@@ -314,7 +376,8 @@ async function enterWorkspace(user, household = undefined) {
   all('.ledger-tab').forEach((button) => {
     const selected = button.dataset.scope === state.ledgerScope;
     button.classList.toggle('is-active', selected);
-    button.setAttribute('aria-pressed', String(selected));
+    button.setAttribute('aria-selected', String(selected));
+    button.tabIndex = selected ? 0 : -1;
   });
   query('#welcome-date').textContent = `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`;
   query('#today-label').textContent = date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
@@ -408,7 +471,8 @@ function syncLedgerUi() {
   all('.ledger-tab').forEach((button) => {
     const selected = button.dataset.scope === state.ledgerScope;
     button.classList.toggle('is-active', selected);
-    button.setAttribute('aria-pressed', String(selected));
+    button.setAttribute('aria-selected', String(selected));
+    button.tabIndex = selected ? 0 : -1;
   });
   syncContextBanner();
 }
@@ -612,6 +676,12 @@ function renderTrend(dashboard) {
     hit.addEventListener('mouseenter', activate);
     hit.addEventListener('mousemove', activate);
     hit.addEventListener('mouseleave', deactivate);
+    hit.addEventListener('pointerdown', (event) => {
+      if (event.pointerType !== 'mouse') {
+        event.stopPropagation();
+        activate(event);
+      }
+    });
     svg.append(hit);
   });
 
@@ -996,6 +1066,10 @@ function updateSortIndicators() {
   all('.sort-btn').forEach((button) => {
     const active = button.dataset.sort === state.sortKey;
     button.classList.toggle('is-active', active);
+    const th = button.closest('th');
+    if (th) {
+      th.setAttribute('aria-sort', active ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none');
+    }
     const useEl = query('use', button);
     if (useEl) {
       useEl.setAttribute('href', active ? (state.sortDir === 'asc' ? '#i-arrow-up' : '#i-arrow-down') : '#i-sort');
@@ -1127,7 +1201,12 @@ function fillEntryCategories(kind, selected = '') {
 
 function setEntryKind(kind, selected = '') {
   state.kind = kind;
-  all('.entry-type').forEach((button) => button.classList.toggle('is-active', button.dataset.kind === kind));
+  all('.entry-type').forEach((button) => {
+    const selected = button.dataset.kind === kind;
+    button.classList.toggle('is-active', selected);
+    button.setAttribute('aria-selected', String(selected));
+    button.tabIndex = selected ? 0 : -1;
+  });
   fillEntryCategories(kind, selected);
 }
 
@@ -1149,8 +1228,7 @@ function openEntry(item = null) {
   query('[name="content"]').value = item?.content ?? '';
   query('[name="project"]').value = item?.project ?? item?.note ?? '';
   errorMessage(query('#entry-error'));
-  query('#entry-dialog').showModal();
-  window.setTimeout(() => query('[name="amount"]').focus(), 40);
+  openModalDialog(query('#entry-dialog'), '[name="amount"]');
 }
 
 function validateEntryForm(form) {
@@ -1178,7 +1256,7 @@ async function saveEntry(event) {
   errorMessage(query('#entry-error'));
   const payload = Object.fromEntries(new FormData(form));
   payload.kind = state.kind;
-  payload.amount = Number(payload.amount);
+  payload.amount = String(payload.amount).trim();
   const editing = state.editing;
   try {
     await api(scoped(editing ? `/api/transactions/${editing}` : '/api/transactions'), {
@@ -1341,7 +1419,8 @@ async function refreshHousehold() {
   }
   query('#household-name').textContent = household.name;
   query('#household-member-count').textContent = `${household.members.length} 位成员`;
-  query('#household-invite-code').textContent = household.inviteCode;
+  query('#household-invite-row').hidden = household.role !== 'owner';
+  query('#household-invite-code').textContent = household.inviteCode || '';
   query('#household-leave').hidden = household.role !== 'member';
   query('#household-refresh-invite').hidden = household.role !== 'owner';
   const members = query('#household-members');
@@ -1636,7 +1715,7 @@ function bindThemeStudio() {
   all('[data-open-theme]').forEach((button) => {
     button.addEventListener('click', () => {
       renderThemeStudio();
-      dialog.showModal();
+      openModalDialog(dialog, '#theme-close');
     });
   });
 
@@ -1838,7 +1917,7 @@ function bindEvents() {
     errorMessage(query('#account-password-error'));
     query('#account-delete-form').reset();
     errorMessage(query('#account-delete-error'));
-    dialog.showModal();
+    openModalDialog(dialog, '#account-profile-form [name="name"]');
   };
   query('#account-settings-btn').addEventListener('click', openAccountDialog);
   query('#mobile-account-btn').addEventListener('click', openAccountDialog);
@@ -2078,10 +2157,19 @@ function bindEvents() {
     all('[data-trend-mode]').forEach((tab) => {
       const selected = tab === button;
       tab.classList.toggle('is-active', selected);
-      tab.setAttribute('aria-pressed', String(selected));
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
     });
     if (state.dashboard) renderTrend(state.dashboard);
   }));
+  setupTablistKeyboard('#ledger-switch', '.ledger-tab');
+  setupTablistKeyboard('.trend-controls', '[data-trend-mode]');
+  setupTablistKeyboard('.entry-type-tabs', '.entry-type');
+  document.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'mouse' && !event.target.closest('.trend-chart, .daily-analysis-chart, #chart-tooltip')) {
+      hideChartTooltip();
+    }
+  });
   query('#entry-form').addEventListener('submit', saveEntry);
   query('#entry-category-chips').addEventListener('click', (event) => {
     const chip = event.target.closest('[data-category-chip]');
@@ -2163,8 +2251,17 @@ function bindEvents() {
     if (file) importCsv(file);
   });
   query('#template-download').addEventListener('click', downloadTemplate);
+  const searchKbd = query('#record-search-kbd');
+  if (searchKbd && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)) {
+    searchKbd.textContent = '⌘ F';
+  }
   window.addEventListener('keydown', (event) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f' && !query('#transactions-view').hidden) {
+    if (query('#transactions-view').hidden) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      query('#record-search').focus();
+    } else if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey
+      && !(document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement || document.activeElement instanceof HTMLSelectElement)) {
       event.preventDefault();
       query('#record-search').focus();
     }

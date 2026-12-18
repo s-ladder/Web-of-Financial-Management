@@ -131,6 +131,7 @@ const postgresSchema = `
     expires_at BIGINT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires_at);
+  CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
   CREATE TABLE IF NOT EXISTS households (
     id BIGSERIAL PRIMARY KEY,
     name TEXT NOT NULL,
@@ -208,6 +209,8 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
       for (const statement of postgresSchema.split(';').map((item) => item.trim()).filter(Boolean)) {
         await database.exec(statement);
       }
+      await database.run("UPDATE users SET email = lower(email) WHERE email <> lower(email)");
+      await database.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users (lower(email))');
       await database.run("UPDATE transactions SET project = note WHERE project = '' AND note <> ''");
       if (seedDemo) await seedDemoAccount(database);
       return database;
@@ -243,6 +246,7 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
       expires_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
     CREATE TABLE IF NOT EXISTS households (
       id INTEGER PRIMARY KEY,
       name TEXT NOT NULL,
@@ -305,29 +309,70 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
 
   const userColumns = connection.prepare('PRAGMA table_info(users)').all();
   if (!userColumns.some((column) => column.name === 'profile_type')) {
-    db.exec("ALTER TABLE users ADD COLUMN profile_type TEXT NOT NULL DEFAULT 'student'");
+    await db.exec("ALTER TABLE users ADD COLUMN profile_type TEXT NOT NULL DEFAULT 'student'");
   }
   if (!userColumns.some((column) => column.name === 'is_guest')) {
-    db.exec('ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0');
+    await db.exec('ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0');
   }
-  const transactionColumns = connection.prepare('PRAGMA table_info(transactions)').all();
+  let transactionColumns = connection.prepare('PRAGMA table_info(transactions)').all();
   if (!transactionColumns.some((column) => column.name === 'household_id')) {
-    db.exec('ALTER TABLE transactions ADD COLUMN household_id INTEGER REFERENCES households(id) ON DELETE CASCADE');
+    await db.exec('ALTER TABLE transactions ADD COLUMN household_id INTEGER REFERENCES households(id) ON DELETE CASCADE');
+  } else {
+    const foreignKeys = connection.prepare('PRAGMA foreign_key_list(transactions)').all();
+    const householdFk = foreignKeys.find((fk) => fk.from === 'household_id');
+    if (householdFk && String(householdFk.on_delete).toUpperCase() !== 'CASCADE') {
+      await db.exec(`
+        PRAGMA foreign_keys = OFF;
+        BEGIN;
+        CREATE TABLE transactions_rebuild (
+          id INTEGER PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          household_id INTEGER REFERENCES households(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK (kind IN ('expense', 'income')),
+          amount INTEGER NOT NULL CHECK (amount > 0),
+          category TEXT NOT NULL,
+          project TEXT NOT NULL DEFAULT '',
+          note TEXT NOT NULL DEFAULT '',
+          occurred_on TEXT NOT NULL,
+          detail_time TEXT,
+          location TEXT,
+          content TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        INSERT INTO transactions_rebuild (id, user_id, household_id, kind, amount, category, project, note, occurred_on, detail_time, location, content, created_at)
+        SELECT id, user_id, household_id, kind, amount, category,
+          ${transactionColumns.some((c) => c.name === 'project') ? 'project' : "''"},
+          note, occurred_on,
+          ${transactionColumns.some((c) => c.name === 'detail_time') ? 'detail_time' : 'NULL'},
+          ${transactionColumns.some((c) => c.name === 'location') ? 'location' : 'NULL'},
+          ${transactionColumns.some((c) => c.name === 'content') ? 'content' : 'NULL'},
+          created_at
+        FROM transactions;
+        DROP TABLE transactions;
+        ALTER TABLE transactions_rebuild RENAME TO transactions;
+        CREATE INDEX IF NOT EXISTS transactions_user_date ON transactions(user_id, occurred_on DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS transactions_user_category ON transactions(user_id, category);
+        CREATE INDEX IF NOT EXISTS transactions_household_date ON transactions(household_id, occurred_on DESC, id DESC);
+        COMMIT;
+        PRAGMA foreign_keys = ON;
+      `);
+      transactionColumns = connection.prepare('PRAGMA table_info(transactions)').all();
+    }
   }
   for (const column of ['project', 'detail_time', 'location', 'content']) {
     if (!transactionColumns.some((existing) => existing.name === column)) {
-      db.exec(`ALTER TABLE transactions ADD COLUMN ${column} ${column === 'project' ? "TEXT NOT NULL DEFAULT ''" : 'TEXT'}`);
+      await db.exec(`ALTER TABLE transactions ADD COLUMN ${column} ${column === 'project' ? "TEXT NOT NULL DEFAULT ''" : 'TEXT'}`);
     }
   }
-  db.exec("UPDATE transactions SET project = note WHERE project = '' AND note <> ''");
-  db.exec('CREATE INDEX IF NOT EXISTS transactions_household_date ON transactions(household_id, occurred_on DESC, id DESC)');
+  await db.exec("UPDATE transactions SET project = note WHERE project = '' AND note <> ''");
+  await db.exec('CREATE INDEX IF NOT EXISTS transactions_household_date ON transactions(household_id, occurred_on DESC, id DESC)');
 
   if (seedDemo) await seedDemoAccount(db);
   return db;
 }
 
 async function seedDemoAccount(db) {
-  const existing = await db.get('SELECT id FROM users WHERE email = ?', demoEmail);
+  const existing = await db.get('SELECT id FROM users WHERE lower(email) = ?', demoEmail);
   if (existing) return;
 
   const salt = randomBytes(16).toString('hex');

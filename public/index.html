@@ -342,10 +342,10 @@
 
             <div class="topbar-right">
               <span id="today-label" class="today-label"></span>
-              <div id="ledger-switch" class="ledger-switch" role="group" aria-label="切换账本">
-                <button class="ledger-tab is-active" data-scope="personal" type="button" aria-pressed="true">个人</button>
-                <button id="household-ledger-tab" class="ledger-tab" data-scope="household" type="button" aria-pressed="false" hidden>家庭</button>
-                <button id="member-ledger-tab" class="ledger-tab" data-scope="member" type="button" aria-pressed="false" hidden>成员账本</button>
+              <div id="ledger-switch" class="ledger-switch" role="tablist" aria-label="切换账本">
+                <button class="ledger-tab is-active" data-scope="personal" type="button" role="tab" aria-selected="true">个人</button>
+                <button id="household-ledger-tab" class="ledger-tab" data-scope="household" type="button" role="tab" aria-selected="false" hidden>家庭</button>
+                <button id="member-ledger-tab" class="ledger-tab" data-scope="member" type="button" role="tab" aria-selected="false" hidden>成员账本</button>
               </div>
               <button class="icon-button mobile-only-action" type="button" data-open-theme aria-label="主题工坊" title="主题工坊">
                 <svg class="icon"><use href="#i-palette"/></svg>
@@ -436,9 +436,9 @@
                         <span><i class="legend-dot legend-expense"></i>支出</span>
                         <span><i class="legend-dot legend-income"></i>收入</span>
                       </div>
-                      <div class="trend-controls" role="group" aria-label="收支走势周期">
-                        <button class="trend-control is-active" data-trend-mode="month" type="button" aria-pressed="true">按月</button>
-                        <button class="trend-control" data-trend-mode="day" type="button" aria-pressed="false">按日</button>
+                      <div class="trend-controls" role="tablist" aria-label="收支走势周期">
+                        <button class="trend-control is-active" data-trend-mode="month" type="button" role="tab" aria-selected="true">按月</button>
+                        <button class="trend-control" data-trend-mode="day" type="button" role="tab" aria-selected="false">按日</button>
                       </div>
                     </div>
                   </div>
@@ -446,7 +446,7 @@
                     <p class="chart-empty">收支数据正在加载</p>
                   </div>
                   <div class="chart-foot">
-                    <span>移动指针查看同日收支与净结余</span>
+                    <span>悬停或点按图柱查看同日收支与净结余</span>
                     <span id="chart-month-total"></span>
                   </div>
                 </section>
@@ -620,7 +620,7 @@
                     <label class="search-box">
                       <svg class="icon"><use href="#i-search"/></svg>
                       <input id="record-search" type="search" placeholder="搜索分类、项目、内容或地点" aria-label="搜索分类、项目、内容或地点">
-                      <kbd>Ctrl F</kbd>
+                      <kbd id="record-search-kbd">Ctrl F</kbd>
                     </label>
                     <span class="toolbar-divider"></span>
                     <button id="import-button" class="button button-outline action-button" type="button">
@@ -639,20 +639,20 @@
                   <table class="records-table">
                     <thead>
                       <tr>
-                        <th scope="col">
+                        <th scope="col" aria-sort="none">
                           <button class="sort-btn" type="button" data-sort="category">
                             <span>分类</span>
                             <svg class="icon sort-icon"><use href="#i-sort"/></svg>
                           </button>
                         </th>
                         <th scope="col">项目与内容</th>
-                        <th scope="col">
+                        <th scope="col" aria-sort="descending">
                           <button class="sort-btn is-active" type="button" data-sort="occurredOn" data-dir="desc">
                             <span>日期 · 时间 / 地点</span>
                             <svg class="icon sort-icon"><use href="#i-arrow-down"/></svg>
                           </button>
                         </th>
-                        <th scope="col">
+                        <th scope="col" aria-sort="none">
                           <button class="sort-btn sort-btn-right" type="button" data-sort="amount">
                             <span>金额</span>
                             <svg class="icon sort-icon"><use href="#i-sort"/></svg>
@@ -723,7 +723,7 @@
                   <button id="household-leave" class="button button-outline button-danger-outline" type="button" hidden>退出家庭组</button>
                 </div>
 
-                <div class="invite-row">
+                <div id="household-invite-row" class="invite-row" hidden>
                   <div>
                     <span>家庭邀请码</span>
                     <strong id="household-invite-code"></strong>
@@ -797,12 +797,12 @@
             </button>
           </div>
 
-          <div class="entry-type-tabs" role="group" aria-label="记录类型">
-            <button class="entry-type is-active" type="button" data-kind="expense">
+          <div class="entry-type-tabs" role="tablist" aria-label="记录类型">
+            <button class="entry-type is-active" type="button" data-kind="expense" role="tab" aria-selected="true">
               <svg class="icon"><use href="#i-arrow-down"/></svg>
               <span>支出</span>
             </button>
-            <button class="entry-type" type="button" data-kind="income">
+            <button class="entry-type" type="button" data-kind="income" role="tab" aria-selected="false">
               <svg class="icon"><use href="#i-arrow-up"/></svg>
               <span>收入</span>
             </button>
