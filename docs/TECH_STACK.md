@@ -44,12 +44,13 @@ Express（server/index.js、server/app.js）
 
 | 表 | 主要字段 | 用途 |
 | --- | --- | --- |
-| `users` | `id`、`name`、`email`、`password_hash`、`password_salt`、`profile_type`、`is_guest`、`created_at` | 账户与密码凭据。邮箱有唯一约束；`profile_type` 为 `student`、`employee` 或 `family`；`is_guest` 标识游客会话账户。 |
+| `users` | `id`、`name`、`email`、`password_hash`、`password_salt`、`recovery_hash`、`recovery_salt`、`profile_type`、`is_guest`、`onboarding_done`、`created_at` | 账户与凭据；邮箱大小写不敏感唯一；含恢复密钥哈希及首次登录指引完成标记 `onboarding_done`。 |
 | `sessions` | `token_hash`、`user_id`、`expires_at` | 服务端会话记录；用户外键带 `ON DELETE CASCADE`，建有 `expires_at` 与 `user_id` 索引。 |
 | `households` | `id`、`name`、`invite_code`、`created_by`、`created_at` | 家庭账本及其唯一邀请码（仅创建者可见与轮换）。 |
 | `household_members` | `household_id`、`user_id`、`role`、`joined_at` | 家庭成员关系；角色为 `owner` 或 `member`，每个账户最多属于一个家庭组。 |
 | `ledger_access_requests` | `id`、`household_id`、`requester_id`、`target_id`、`status`、`created_at`、`responded_at` | 家庭成员之间访问个人账本的授权请求；状态为 `pending`、`approved` 或 `rejected`，支持申请方取消与目标成员撤销已同意授权。 |
-| `audit_logs` | `id`、`household_id`、`actor_id`、`actor_name`、`target_id`、`action`、`detail`、`created_at` | 家庭协作操作、授权审批/撤销、家庭流水变更及成员只读查看/导出审计日志（清理周期 180 天）。 |
+| `audit_logs` | `id`、`household_id`、`actor_id`、`actor_name`、`target_id`、`action`、`detail`、`created_at` | 家庭协作操作、授权审批/撤销、家庭流水变更及成员只读查看/导出/点评审计日志（清理周期 180 天）。 |
+| `ledger_comments` | `id`、`household_id`、`target_user_id`、`author_id`、`author_name`、`month`、`content`、`created_at` | 家庭只读授权成员针对他人个人账本发表的点评与账本主回复；支持按月/跨月展示与本人/账本主删除。 |
 | `transactions` | `id`、`user_id`、`household_id`、`kind`、`amount`、`category`、`project`、`note`、`occurred_on`、`detail_time`、`location`、`content`、`created_at` | 收支流水；`user_id` 表示记录人，`household_id` 为空表示个人账本，非空表示共享家庭账本。项目用于标注消费场景，`note` 为旧版兼容字段。具体时间、地点、内容为可空字段，日期与时间分列保存。 |
 
 金额在数据库中以整数分保存，服务端采用字符串优先精确解析避免浮点舍入误差（如 `1.005` 正确转为 `101` 分），输入金额限制为正数且不超过 1 亿元；日期以 `YYYY-MM-DD` 字符串保存，具体时间以 `HH:mm:ss` 文本保存。学生身份的新建表单默认预填“学校”，用户仍可修改或清空；兼容旧接口或不含地点列的旧 CSV 时才为学生补上“学校”。为旧版 transactions 表增加 `project` 字段时，会将原 `note` 复制到 `project`；`note` 列保留作为数据兼容字段，已填备注因此转为项目，不会丢失。SQLite 使用 `INTEGER` 主键和金额，PostgreSQL 使用 `BIGSERIAL` 主键和 `BIGINT` 金额。
@@ -66,12 +67,12 @@ Express（server/index.js、server/app.js）
 - 游客入口 `POST /api/auth/guest` 会创建一个随机内部邮箱、学生分类和不可登录的随机凭据，再使用同样的服务端 Cookie 会话；游客可以完整体验个人流水、统计、导入和导出，但家庭组端点统一拒绝。游客不会看到家庭组导航。
 - 登录或注册成功时生成 32 字节随机会话令牌，以 Base64URL 编码交给浏览器；数据库只保存令牌的 SHA-256 哈希。会话有效期为 7 天，不依赖进程内存，数据库保持可用时应用重启后仍可验证。登出会删除该会话记录并清空 Cookie。
 - Cookie 名为 `fencun_session`，设置 `HttpOnly`、`SameSite=Lax`、`Path=/` 和 7 天 `Max-Age`；生产模式另加 `Secure`。生产模式信任一个反向代理跳数，以支持部署平台代理后的请求信息。
-- 服务端关闭 `X-Powered-By`，启用 Node 内置 `zlib` gzip 响应压缩，并设置 `X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy` 和 Content Security Policy。`/api` 下所有状态修改请求（`POST`/`PUT`/`PATCH`/`DELETE`）强制校验 `Sec-Fetch-Site` 与 `Origin`/`Referer` 同源性以防 CSRF。JSON 请求体上限为 64 KB；导入 CSV 请求上限为 2 MB。参数值通过数据库绑定参数传递。
-- 前端将用户名、分类、项目、内容和错误信息写入 DOM 时使用 `textContent`，而不是把用户内容拼入 HTML 字符串。
+- 服务端关闭 `X-Powered-By`，启用 Node 内置 `zlib` gzip 响应压缩，设置 `X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy`、`Cross-Origin-Opener-Policy`、`Cross-Origin-Resource-Policy`、`Strict-Transport-Security`（生产）与 Content Security Policy，并在 `/api/*` 强制 `Cache-Control: no-store`。所有 `/api` 写请求校验 `Sec-Fetch-Site`、`Origin !== 'null'` 与 `Origin`/`Referer` 同源性以防 CSRF。
+- 前端将用户名、分类、项目、内容、点评和错误信息写入 DOM 时使用 `textContent`，而不是把用户内容拼入 HTML 字符串。
 - 演示账户为 `demo@fencun.local` / `Fencun2026!`，只在非生产模式且未设置 `DISABLE_DEMO=true` 时开放；生产模式下演示登录路由返回 404。生产部署不可将环境配置成非生产模式。
-- 限流在进程内按 `IP + Email` 或 `IP + UserID` 计数（15 分钟窗口）：覆盖登录/注册、游客创建（20 次）、家庭组加入（20 次）、成员访问申请（30 次）以及账户改密/注销/资料修改（10 次）。该状态不跨进程或重启共享，也不是持久化的全局限流。
+- 限流在进程内以 15 分钟窗口计数：覆盖登录/找回（单 `IP + Email` 10 次与单 IP 全局 30 次）、注册（单 IP 10 次）、游客创建（20 次）、家庭组加入（20 次）、成员访问申请（30 次）、点评发布（30 次）以及账户改密/注销/恢复密钥（10 次）。找回密码接口统一返回 401 避免邮箱枚举；未绑密钥的旧账户仅在登录后提示补生成，或由管理员在服务端通过 `pnpm reset-password` 重置。
 
-**安全边界：** 系统已具备同源 Cookie（`HttpOnly` + `SameSite=Lax`）、`Sec-Fetch-Site` + `Origin`/`Referer` CSRF 校验、`audit_logs` 协作/访问审计与单进程限流，以及已登录态账户资料修改、密码修改（失效其余会话）和永久注销；但未配置第三方发信服务下的邮箱验证与忘记密码邮件重置、单表级数据库 RLS 或跨实例分布式限流。服务自身不终止 TLS，生产环境应由 Render 等 HTTPS 反向代理提供 TLS，并使用可信的数据库连接串。
+**安全边界：** 系统已具备同源 Cookie（`HttpOnly` + `SameSite=Lax`）、`Sec-Fetch-Site` + `Origin`/`Referer` CSRF 校验、防邮箱枚举、`no-store` API 缓存隔离、`COOP`/`CORP`/HSTS 安全响应头、`audit_logs` 审计与单进程多维度限流；但未配置第三方发信服务下的邮件找回流、单表级数据库 RLS 或跨实例分布式限流。
 
 ## REST API
 
@@ -81,8 +82,8 @@ Express（server/index.js、server/app.js）
 | --- | --- | --- |
 | `GET /api/config` | 公开 | 返回演示模式状态。 |
 | `GET /api/health` | 公开 | 执行 `SELECT 1` 检测数据库连通性，正常返回 `200`，异常返回 `503`。 |
-| `GET /api/session` | Cookie 会话 | 检查会话并返回公开用户信息。 |
-- `POST /api/auth/register` | 公开 | 注册账户、创建会话并返回一次性 16 位安全恢复密钥。 |
+| `GET /api/session` | Cookie 会话 | 检查会话并返回公开用户信息（含 `onboardingDone` 与 `needsRecoveryKey`）。 |
+| `POST /api/auth/register` | 公开 | 注册账户、创建会话并返回一次性 16 位安全恢复密钥。 |
 | `POST /api/auth/login` | 公开 | 验证账户并创建会话。 |
 | `POST /api/auth/reset-password` | 公开 | 校验注册邮箱与安全恢复密钥后重设密码、失效旧会话并轮换新恢复密钥。 |
 | `POST /api/auth/logout` | Cookie 可选 | 删除当前会话并清理 Cookie。 |
@@ -91,16 +92,18 @@ Express（server/index.js、server/app.js）
 | `PATCH /api/account/profile` | 注册用户 | 修改账户昵称与分类模板。 |
 | `POST /api/account/password` | 注册用户 | 验证当前密码后更新密码并注销其余设备会话。 |
 | `POST /api/account/recovery-key` | 注册用户 | 验证当前密码后生成或轮换安全恢复密钥。 |
+| `POST /api/account/onboarding` | 登录 | 记录当前用户已完成首次登录新手指引。 |
 | `DELETE /api/account` | 注册用户 | 验证密码后永久注销账户与个人数据。 |
 | `GET /api/categories` | 登录 | 返回收入与支出分类。 |
-| `GET /api/dashboard?month=YYYY-MM` | 登录 | 返回月度汇总、上月对照、完整支出分类、逐日收支、最大单笔支出、最近六个月趋势和最近 5 条记录。 |
+| `GET /api/dashboard?month=YYYY-MM` | 登录 | 返回月度汇总、上月对照、支出分类、逐日收支、近 8 周对比、近 6 月趋势和最近 5 条记录。 |
 | `GET /api/transactions?month=YYYY-MM&kind=expense&q=...` | 登录 | 按月份、类型和分类/项目/时间/地点/内容搜索流水；单次最多返回 1,000 条。 |
 | `POST /api/transactions` | 登录 | 新建一条当前用户流水。 |
 | `PUT /api/transactions/:id` | 登录 | 更新当前用户拥有的流水。 |
 | `DELETE /api/transactions/:id` | 登录 | 删除当前用户拥有的流水，成功返回 `204`。 |
-| `GET /api/export.csv` | 登录 | 导出当前用户全部流水。 |
+| `GET /api/export.csv?range=all\|7d\|week\|month\|year` | 登录 | 按所选时间范围导出当前用户或只读授权流水。 |
 | `POST /api/import.csv` | 登录 | 校验并原子导入当前用户的 CSV 流水（兼容 Excel 序列日期、小数时间与浮点尾数）。 |
 | `POST /api/import.xlsx` | 登录 | 解析 `.xlsx` Excel 工作表并原子导入流水（最高 4 MB / 1,000 行）。 |
+| `GET/POST /api/ledger-comments`、`DELETE /api/ledger-comments/:id` | 获授权成员/账本主 | 对只读成员账本发表点评及账本主查看、回复与删除。 |
 | `POST /api/household/access-requests` | 登录且已加入家庭组 | 向同家庭成员申请查看对方个人账本。 |
 | `PATCH /api/household/access-requests/:requestId` | 目标成员 | 使用 `action=approve` 或 `action=reject` 处理访问请求。 |
 | `DELETE /api/household/access-requests/:requestId` | 申请人/目标成员 | 申请人取消待处理申请，或目标成员撤销已生效的只读授权。 |

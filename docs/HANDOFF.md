@@ -29,7 +29,8 @@
 - 浅色 / 深色（黑夜）模式切换，支持系统偏好检测与 `localStorage` 持久化。
 - 主题与视觉工坊（`public/theme-studio.js`、`public/theme-boot.js`）：支持零闪烁首屏引导、素雅简约/纯粹单色/樱落星海（动漫）/量子科技四大主题缩略预览、任意单色取色器、内置与本地上传自定义壁纸、动态粒子画布、卡片聚光光晕与汇总数字滚动递增动画。
 - Material 3 交互打磨：首屏灰色旋转加载圈（含冷启动提示）、顶栏细线进度条、按钮提交 Spinner、骨架屏占位、Snackbar 关闭动效、密码显隐切换与表单内联校验、月份步进器、明细表头排序、移动端卡片化明细列表、走势图垂直准星联合浮层以及游客/只读上下文横幅。
-- 简洁单列居中认证页（移除冗余卡片与长段落说明）、忘记密码自服务重设（16 位安全恢复密钥 `recovery_hash`）、导入弹窗模板预览与模板下载、默认按日期/时间最新在前且无时间置顶排序、以及原生零依赖 `.xlsx`（Excel 导出表）与 `.csv` 导入兼容（支持 Excel 序列号日期/小数时间与浮点尾部金额）。
+- 新增功能上线：首次登录分步新手指引（点击空白处关闭/跳过）、家庭只读授权成员点评面板、总览“按周”最近 8 周收支走势比较、按近 7 天/本周/本月/全年导出 CSV、未绑定安全密钥旧账户登录后引导及管理员命令行重置脚本 `pnpm reset-password`（`server/reset-password.js`）。
+- 安全加固：登录页找回密码接口统一返回 401 防邮箱枚举、每 IP 全局限流与注册限流、`/api/*` 禁用缓存（`Cache-Control: no-store`）、`Strict-Transport-Security`（生产）、`Permissions-Policy`、`Cross-Origin-Opener-Policy`、`Cross-Origin-Resource-Policy` 与 `Origin: null` 拦截。
 - 图表悬停 Tooltip 与页面内自定义确认弹窗（替换原生 `window.confirm`）。
 - 账户与安全治理：`GET /api/health` 数据库探活、同源与 `Sec-Fetch-Site` 跨站写请求（CSRF）防护、账本访问申请取消（pending）与授权撤销（approved）、`audit_logs` 家庭组与成员只读访问审计日志、7 天以上无活跃会话游客自动清理，以及登录态账户资料/分类模板修改、密码修改（同时失效旧会话）与账户永久注销。
 - 用户注册、登录、退出和服务端 Cookie 会话。
@@ -129,7 +130,8 @@ Express 5 / Node.js 22
 - `households`：家庭组名称、邀请码和创建者。
 - `household_members`：家庭组成员及 `owner/member` 角色。
 - `ledger_access_requests`：家庭成员访问个人账本的申请、状态和处理时间。
-- `audit_logs`：家庭组操作、授权审批/撤销、家庭流水变更与成员只读查看/导出审计日志。
+- `audit_logs`：家庭组操作、授权审批/撤销、家庭流水变更、成员只读查看/导出与点评审计日志。
+- `ledger_comments`：家庭成员对已获只读授权个人账本的月度/常规点评与账本主回复。
 - `transactions`：收入/支出流水。
 
 ### 流水归属规则
@@ -298,19 +300,21 @@ GoDaddy DNS 当前曾配置为：
 - `PATCH /api/account/profile`
 - `POST /api/account/password`
 - `POST /api/account/recovery-key`
+- `POST /api/account/onboarding`
 - `DELETE /api/account`
 
 ### 账本
 
 - `GET /api/categories`
-- `GET /api/dashboard?month=YYYY-MM&scope=personal|household|member&memberId=...`
+- `GET /api/dashboard?month=YYYY-MM&scope=personal|household|member&memberId=...`（含近 6 个月月度、近 8 周按周比较与本月逐日走势）
 - `GET /api/transactions?month=YYYY-MM&kind=expense|income&q=...&scope=...`
 - `POST /api/transactions`
 - `PUT /api/transactions/:id`
 - `DELETE /api/transactions/:id`
-- `GET /api/export.csv`
+- `GET /api/export.csv?range=all|7d|week|month|year&month=YYYY-MM`
 - `POST /api/import.csv`
 - `POST /api/import.xlsx`
+- `GET /api/ledger-comments`、`POST /api/ledger-comments`、`DELETE /api/ledger-comments/:commentId`：家庭只读授权成员对个人账本发表点评及账本主人回复/管理
 
 ### 家庭组
 

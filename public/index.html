@@ -373,6 +373,7 @@
                       </div>
                       <div class="trend-controls" role="tablist" aria-label="收支走势周期">
                         <button class="trend-control is-active" data-trend-mode="month" type="button" role="tab" aria-selected="true">按月</button>
+                        <button class="trend-control" data-trend-mode="week" type="button" role="tab" aria-selected="false">按周</button>
                         <button class="trend-control" data-trend-mode="day" type="button" role="tab" aria-selected="false">按日</button>
                       </div>
                     </div>
@@ -416,6 +417,20 @@
                 <div id="recent-list" class="transaction-list">
                   <p class="chart-empty">记录正在加载</p>
                 </div>
+              </section>
+
+              <section id="ledger-comments-panel" class="panel ledger-comments-panel" aria-labelledby="ledger-comments-title" hidden>
+                <div class="panel-heading">
+                  <div>
+                    <h2 id="ledger-comments-title">家庭成员点评</h2>
+                    <span id="ledger-comments-caption" class="panel-sub">获得授权查看个人账本的成员可在此留言或回复</span>
+                  </div>
+                </div>
+                <form id="ledger-comment-form" class="ledger-comment-form" novalidate>
+                  <input id="ledger-comment-input" name="content" type="text" maxlength="300" placeholder="写下消费建议或月度点评…" aria-label="账本点评内容" required>
+                  <button class="button button-primary" type="submit">发表点评</button>
+                </form>
+                <ul id="ledger-comments-list" class="ledger-comments-list"></ul>
               </section>
             </section>
 
@@ -562,10 +577,19 @@
                       <svg class="icon"><use href="#i-upload"/></svg>
                       <span>导入账单</span>
                     </button>
-                    <button id="export-button" class="button button-outline action-button" type="button">
-                      <svg class="icon"><use href="#i-download"/></svg>
-                      <span>导出 CSV</span>
-                    </button>
+                    <div class="export-control-group">
+                      <select id="export-range" class="export-range-select" aria-label="导出时间范围">
+                        <option value="all">全部记录</option>
+                        <option value="7d">近一星期 (7天)</option>
+                        <option value="week">本周</option>
+                        <option value="month">所选月份</option>
+                        <option value="year">全年</option>
+                      </select>
+                      <button id="export-button" class="button button-outline action-button" type="button">
+                        <svg class="icon"><use href="#i-download"/></svg>
+                        <span>导出 CSV</span>
+                      </button>
+                    </div>
                     <input id="import-file" type="file" accept=".csv,.xlsx,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
                   </div>
                 </div>
@@ -1020,6 +1044,7 @@
             <input name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="至少 8 位，含字母与数字" required>
           </label>
           <p class="form-error" id="reset-password-error" role="alert" hidden></p>
+          <p class="reset-legacy-hint">未提前保存安全密钥？如仍记得原密码可登录后在“账户与安全设置”生成；若完全遗忘且未绑定密钥，请联系管理员通过服务端 `pnpm reset-password` 命令重置。</p>
           <div class="dialog-actions">
             <button id="reset-password-cancel" class="button button-outline" type="button">取消</button>
             <button class="button button-primary" type="submit">重设密码</button>
@@ -1129,6 +1154,24 @@
           </div>
         </div>
       </dialog>
+
+      <div id="onboarding-overlay" class="onboarding-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
+        <div id="onboarding-spotlight" class="onboarding-spotlight" aria-hidden="true"></div>
+        <div id="onboarding-card" class="onboarding-card">
+          <div class="onboarding-card-top">
+            <span id="onboarding-step-badge" class="onboarding-step-badge">1 / 5</span>
+            <button id="onboarding-skip" class="text-button" type="button">跳过</button>
+          </div>
+          <h3 id="onboarding-title">欢迎使用分寸账本</h3>
+          <p id="onboarding-desc"></p>
+          <div class="onboarding-card-foot">
+            <span class="onboarding-hint">点击任意空白处可随时关闭</span>
+            <div class="onboarding-actions">
+              <button id="onboarding-next" class="button button-primary" type="button">下一步</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
       <div id="chart-tooltip" class="chart-tooltip" hidden role="status"></div>

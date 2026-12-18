@@ -83,7 +83,7 @@ function createPostgresAdapter(query, close, connect) {
     get: async (statement, ...params) => (await query(numbered(statement), params)).rows[0],
     all: async (statement, ...params) => (await query(numbered(statement), params)).rows,
     run: async (statement, ...params) => {
-      const returnsId = /^\s*INSERT\s+INTO\s+(?:users|transactions|households|ledger_access_requests|audit_logs)\b/i.test(statement) && !/\bRETURNING\b/i.test(statement);
+      const returnsId = /^\s*INSERT\s+INTO\s+(?:users|transactions|households|ledger_access_requests|audit_logs|ledger_comments)\b/i.test(statement) && !/\bRETURNING\b/i.test(statement);
       const sql = numbered(returnsId ? `${statement} RETURNING id` : statement);
       const result = await query(sql, params);
       return {
@@ -123,12 +123,14 @@ const postgresSchema = `
     recovery_salt TEXT,
     profile_type TEXT NOT NULL DEFAULT 'student' CHECK (profile_type IN ('student', 'employee', 'family')),
     is_guest BOOLEAN NOT NULL DEFAULT FALSE,
+    onboarding_done BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_type TEXT NOT NULL DEFAULT 'student' CHECK (profile_type IN ('student', 'employee', 'family'));
   ALTER TABLE users ADD COLUMN IF NOT EXISTS is_guest BOOLEAN NOT NULL DEFAULT FALSE;
   ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_hash TEXT;
   ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_salt TEXT;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_done BOOLEAN NOT NULL DEFAULT FALSE;
   CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -200,6 +202,17 @@ const postgresSchema = `
   );
   CREATE INDEX IF NOT EXISTS audit_logs_household_created ON audit_logs(household_id, id DESC);
   CREATE INDEX IF NOT EXISTS audit_logs_target_created ON audit_logs(target_id, id DESC);
+  CREATE TABLE IF NOT EXISTS ledger_comments (
+    id BIGSERIAL PRIMARY KEY,
+    household_id BIGINT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+    target_user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    author_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    author_name TEXT NOT NULL DEFAULT '',
+    month TEXT NOT NULL DEFAULT 'all',
+    content TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS ledger_comments_target ON ledger_comments(household_id, target_user_id, id DESC);
 `;
 
 export async function createDatabase(databasePath, { seedDemo = false, databaseUrl = process.env.DATABASE_URL } = {}) {
@@ -244,6 +257,7 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
       recovery_salt TEXT,
       profile_type TEXT NOT NULL DEFAULT 'student',
     is_guest INTEGER NOT NULL DEFAULT 0,
+      onboarding_done INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE IF NOT EXISTS sessions (
@@ -311,6 +325,17 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
     );
     CREATE INDEX IF NOT EXISTS audit_logs_household_created ON audit_logs(household_id, id DESC);
     CREATE INDEX IF NOT EXISTS audit_logs_target_created ON audit_logs(target_id, id DESC);
+    CREATE TABLE IF NOT EXISTS ledger_comments (
+      id INTEGER PRIMARY KEY,
+      household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      target_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      author_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      author_name TEXT NOT NULL DEFAULT '',
+      month TEXT NOT NULL DEFAULT 'all',
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS ledger_comments_target ON ledger_comments(household_id, target_user_id, id DESC);
   `);
 
   const userColumns = connection.prepare('PRAGMA table_info(users)').all();
@@ -325,6 +350,9 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
   }
   if (!userColumns.some((column) => column.name === 'recovery_salt')) {
     await db.exec('ALTER TABLE users ADD COLUMN recovery_salt TEXT');
+  }
+  if (!userColumns.some((column) => column.name === 'onboarding_done')) {
+    await db.exec('ALTER TABLE users ADD COLUMN onboarding_done INTEGER NOT NULL DEFAULT 0');
   }
   let transactionColumns = connection.prepare('PRAGMA table_info(transactions)').all();
   if (!transactionColumns.some((column) => column.name === 'household_id')) {

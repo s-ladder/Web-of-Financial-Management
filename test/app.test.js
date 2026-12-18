@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { deflateRawSync } from 'node:zlib';
 import { createApp } from '../server/app.js';
+import { adminResetPassword } from '../server/reset-password.js';
 
 async function launch(t, options = {}) {
   const app = await createApp({ databasePath: ':memory:', demoMode: false, ...options });
@@ -903,4 +904,155 @@ test('recovery key password reset, date+time sorting with empty time first, and 
     assert.equal(sampleImport.response.status, 201);
     assert.equal(sampleImport.payload.imported, 25);
   }
+});
+
+test('onboarding persistence, member comments, weekly trend, range export, security headers, and admin reset work', async (t) => {
+  const server = await launch(t);
+  const ownerCookie = await register(server, '户主芳', 'comment-owner@example.com', 'family');
+  const reviewerCookie = await register(server, '评审敏', 'comment-reviewer@example.com', 'employee');
+  const outsiderCookie = await register(server, '外人丙', 'comment-outsider@example.com', 'student');
+
+  // Security headers + Cache-Control no-store on API + Origin: null block
+  const sessBefore = await server.request('/api/session', { cookie: ownerCookie });
+  assert.equal(sessBefore.response.headers.get('cache-control'), 'no-store');
+  assert.equal(sessBefore.response.headers.get('cross-origin-opener-policy'), 'same-origin');
+  assert.equal(sessBefore.response.headers.get('cross-origin-resource-policy'), 'same-origin');
+  assert.equal(sessBefore.payload.user.onboardingDone, false);
+
+  const nullOriginRes = await server.request('/api/transactions', {
+    cookie: ownerCookie,
+    method: 'POST',
+    headers: { Origin: 'null' },
+    body: { kind: 'expense', amount: 12, category: '餐饮', occurredOn: localDate() },
+  });
+  assert.equal(nullOriginRes.response.status, 403);
+
+  // Onboarding persistence
+  const obRes = await server.request('/api/account/onboarding', { cookie: ownerCookie, method: 'POST' });
+  assert.equal(obRes.response.status, 200);
+  const sessAfter = await server.request('/api/session', { cookie: ownerCookie });
+  assert.equal(sessAfter.payload.user.onboardingDone, true);
+
+  // Household & comments workflow
+  const hh = await server.request('/api/household', {
+    cookie: ownerCookie,
+    method: 'POST',
+    body: { name: '点评家庭组' },
+  });
+  await server.request('/api/household/join', {
+    cookie: reviewerCookie,
+    method: 'POST',
+    body: { inviteCode: hh.payload.household.inviteCode },
+  });
+  const members = (await server.request('/api/household', { cookie: reviewerCookie })).payload.household.members;
+  const ownerId = members.find((m) => m.name === '户主芳').id;
+
+  // Unapproved reviewer cannot comment
+  const deniedComment = await server.request('/api/ledger-comments', {
+    cookie: reviewerCookie,
+    method: 'POST',
+    body: { scope: 'member', memberId: ownerId, month: localDate().slice(0, 7), content: '未授权尝试' },
+  });
+  assert.equal(deniedComment.response.status, 403);
+
+  await server.request('/api/household/access-requests', {
+    cookie: reviewerCookie,
+    method: 'POST',
+    body: { targetUserId: ownerId },
+  });
+  const ownerHh = (await server.request('/api/household', { cookie: ownerCookie })).payload.household;
+  const reqId = ownerHh.accessRequests.incoming[0].id;
+  await server.request(`/api/household/access-requests/${reqId}`, {
+    cookie: ownerCookie,
+    method: 'PATCH',
+    body: { action: 'approve' },
+  });
+
+  // Approved reviewer writes a comment
+  const monthStr = localDate().slice(0, 7);
+  const createdComment = await server.request('/api/ledger-comments', {
+    cookie: reviewerCookie,
+    method: 'POST',
+    body: { scope: 'member', memberId: ownerId, month: monthStr, content: '本月餐饮支出控制得不错' },
+  });
+  assert.equal(createdComment.response.status, 201);
+  assert.equal(createdComment.payload.comment.content, '本月餐饮支出控制得不错');
+
+  // Owner reads comments in personal scope & replies
+  const ownerComments = await server.request(`/api/ledger-comments?scope=personal&month=${monthStr}`, { cookie: ownerCookie });
+  assert.equal(ownerComments.response.status, 200);
+  assert.equal(ownerComments.payload.comments.length, 1);
+
+  // Outsider cannot delete comment, owner can delete
+  assert.equal((await server.request(`/api/ledger-comments/${createdComment.payload.comment.id}`, {
+    cookie: outsiderCookie,
+    method: 'DELETE',
+  })).response.status, 403);
+  assert.equal((await server.request(`/api/ledger-comments/${createdComment.payload.comment.id}`, {
+    cookie: ownerCookie,
+    method: 'DELETE',
+  })).response.status, 204);
+
+  // Weekly overview trend & range-selectable export
+  const todayStr = localDate();
+  const lastYearStr = `${Number(todayStr.slice(0, 4)) - 1}-05-10`;
+  await server.request('/api/transactions', {
+    cookie: ownerCookie,
+    method: 'POST',
+    body: { kind: 'expense', amount: 42.5, category: '餐饮', occurredOn: todayStr, project: '今天午饭' },
+  });
+  await server.request('/api/transactions', {
+    cookie: ownerCookie,
+    method: 'POST',
+    body: { kind: 'income', amount: 888, category: '工资', occurredOn: lastYearStr, project: '去年收入' },
+  });
+
+  const dash = await server.request(`/api/dashboard?month=${monthStr}`, { cookie: ownerCookie });
+  assert.equal(dash.response.status, 200);
+  assert.equal(dash.payload.weekly.length, 8);
+  assert.equal(dash.payload.weekly[7].expenses, 4250);
+
+  const export7d = await server.request(`/api/export.csv?range=7d&month=${monthStr}`, { cookie: ownerCookie });
+  assert.equal(export7d.response.status, 200);
+  const text7d = export7d.payload.toString('utf8');
+  assert.match(text7d, /今天午饭/);
+  assert.doesNotMatch(text7d, /去年收入/);
+
+  const exportAll = await server.request('/api/export.csv?range=all', { cookie: ownerCookie });
+  const textAll = exportAll.payload.toString('utf8');
+  assert.match(textAll, /今天午饭/);
+  assert.match(textAll, /去年收入/);
+
+  // Non-enumeration reset error on legacy/unknown accounts + adminResetPassword CLI helper
+  const legacyDir = mkdtempSync(path.join(tmpdir(), 'fencun-admin-reset-'));
+  const legacyDbPath = path.join(legacyDir, 'reset.sqlite');
+  const seed = new DatabaseSync(legacyDbPath);
+  seed.exec(`
+    CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL, password_salt TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+    CREATE TABLE transactions (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, amount INTEGER NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', occurred_on TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (1, '老用户', 'legacy-no-key@example.com', '00', '00');
+  `);
+  seed.close();
+  const resetResult = await adminResetPassword({
+    email: 'legacy-no-key@example.com',
+    newPassword: 'Recovered2026!',
+    databasePath: legacyDbPath,
+    databaseUrl: '',
+  });
+  assert.match(resetResult.recoveryKey, /^[A-F0-9]{4}(?:-[A-F0-9]{4}){3}$/);
+  rmSync(legacyDir, { recursive: true, force: true });
+
+  // Unified 401 message for unknown email vs invalid recovery key (no enumeration)
+  const r1 = await server.request('/api/auth/reset-password', {
+    method: 'POST',
+    body: { email: 'nonexistent-person@example.com', recoveryKey: 'AAAA-BBBB-CCCC-DDDD', newPassword: 'NewPass2026!' },
+  });
+  const r2 = await server.request('/api/auth/reset-password', {
+    method: 'POST',
+    body: { email: 'comment-owner@example.com', recoveryKey: 'AAAA-BBBB-CCCC-DDDD', newPassword: 'NewPass2026!' },
+  });
+  assert.equal(r1.response.status, 401);
+  assert.equal(r2.response.status, 401);
+  assert.equal(r1.payload.error, r2.payload.error);
 });

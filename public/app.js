@@ -343,7 +343,7 @@ function showAuth() {
   setAuthMode(false);
 }
 
-async function enterWorkspace(user, household = undefined) {
+async function enterWorkspace(user, household = undefined, { suppressOnboarding = false } = {}) {
   hideBootLoader();
   state.user = user;
   state.isGuest = Boolean(user.isGuest);
@@ -400,6 +400,7 @@ async function enterWorkspace(user, household = undefined) {
     state.categories = options;
   }
   await refreshOverview();
+  if (!suppressOnboarding) maybeStartOnboarding();
 }
 
 function clearWorkspaceData() {
@@ -466,6 +467,13 @@ function syncContextBanner() {
     action.hidden = false;
     action.textContent = '导出 CSV';
     action.dataset.bannerAction = 'export-csv';
+  } else if (state.user?.needsRecoveryKey && state.ledgerScope === 'personal') {
+    banner.hidden = false;
+    banner.dataset.tone = 'warning';
+    text.textContent = '尚未生成 16 位安全恢复密钥，建议立即设置以便忘记密码时自服务重设';
+    action.hidden = false;
+    action.textContent = '立即生成';
+    action.dataset.bannerAction = 'setup-recovery';
   } else {
     banner.hidden = true;
     action.hidden = true;
@@ -552,6 +560,7 @@ async function refreshOverview() {
     const [dashboard] = await Promise.all([
       api(scoped(`/api/dashboard?month=${encodeURIComponent(state.month)}`)),
       loadRecords(),
+      refreshLedgerComments(),
     ]);
     if (requestId !== state.overviewRequest) return;
     state.dashboard = dashboard;
@@ -600,12 +609,20 @@ function shortMoney(cents) {
 
 function renderTrend(dashboard) {
   const root = query('#trend-chart');
-  const isDaily = state.trendMode === 'day';
+  const mode = state.trendMode;
+  const isDaily = mode === 'day';
+  const isWeekly = mode === 'week';
   const points = isDaily
     ? dashboard.daily.map((item) => ({ ...item, label: `${item.day}日` }))
-    : dashboard.trend;
-  query('#trend-period-caption').textContent = isDaily ? '所选月份每日收支' : '最近六个月的收支变化';
-  query('#chart-month-total').textContent = isDaily ? dashboard.month : '近 6 个月';
+    : isWeekly
+      ? (dashboard.weekly ?? [])
+      : dashboard.trend;
+  query('#trend-period-caption').textContent = isDaily
+    ? '所选月份每日收支'
+    : isWeekly
+      ? '最近八周的每周收支比较'
+      : '最近六个月的收支变化';
+  query('#chart-month-total').textContent = isDaily ? dashboard.month : isWeekly ? '近 8 周' : '近 6 个月';
   hideChartTooltip();
   root.replaceChildren();
   if (!points.length) {
@@ -619,7 +636,11 @@ function renderTrend(dashboard) {
     class: 'trend-svg',
     viewBox: '0 0 640 172',
     role: 'img',
-    'aria-label': isDaily ? `${dashboard.month}每日收入和支出趋势图` : '最近六个月的收入和支出趋势图',
+    'aria-label': isDaily
+      ? `${dashboard.month}每日收入和支出趋势图`
+      : isWeekly
+        ? '最近八周每周收入和支出趋势图'
+        : '最近六个月的收入和支出趋势图',
   });
   const maximum = Math.max(1, ...points.flatMap((item) => [item.expenses, item.income])) * 1.12;
   const left = 46;
@@ -670,7 +691,8 @@ function renderTrend(dashboard) {
     });
     const net = Number(item.income) - Number(item.expenses);
     const netLabel = `${net < 0 ? '−' : net > 0 ? '+' : ''}${money(Math.abs(net))}`;
-    const summaryText = `${item.label}\n收入：${money(item.income)}\n支出：${money(item.expenses)}\n净额：${netLabel}`;
+    const heading = item.rangeLabel || item.label;
+    const summaryText = `${heading}\n收入：${money(item.income)}\n支出：${money(item.expenses)}\n净额：${netLabel}`;
     const activate = (event) => {
       crosshair.setAttribute('x1', String(cx));
       crosshair.setAttribute('x2', String(cx));
@@ -1287,11 +1309,70 @@ async function saveEntry(event) {
   }
 }
 
+async function refreshLedgerComments() {
+  const panel = query('#ledger-comments-panel');
+  const list = query('#ledger-comments-list');
+  const form = query('#ledger-comment-form');
+  if (!panel || !list || !form) return;
+  const visible = state.ledgerScope === 'member' || (state.ledgerScope === 'personal' && !state.isGuest && Boolean(state.household));
+  panel.hidden = !visible;
+  if (!visible) return;
+  query('#ledger-comments-caption').textContent = state.ledgerScope === 'member' && state.memberView
+    ? `为「${state.memberView.name}」的账本写下点评或建议`
+    : '家庭成员查看你的个人账本后，可在这里看到点评并回复';
+  try {
+    const params = new URLSearchParams({ month: state.month });
+    const url = scoped(`/api/ledger-comments?${params}`);
+    const result = await api(url);
+    list.replaceChildren();
+    if (!result.comments.length) {
+      const empty = document.createElement('li');
+      empty.className = 'access-request-empty';
+      empty.textContent = '暂无点评，欢迎留下第一条建议。';
+      list.append(empty);
+      return;
+    }
+    result.comments.forEach((comment) => {
+      const row = document.createElement('li');
+      row.className = 'ledger-comment-item';
+      const body = document.createElement('div');
+      body.className = 'ledger-comment-body';
+      const meta = document.createElement('div');
+      meta.className = 'ledger-comment-meta';
+      const author = document.createElement('strong');
+      author.textContent = comment.authorName || '成员';
+      const stamp = document.createElement('span');
+      stamp.textContent = `${comment.month !== 'all' ? `${comment.month} · ` : ''}${String(comment.createdAt || '').replace('T', ' ').slice(0, 16)}`;
+      meta.append(author, stamp);
+      const text = document.createElement('p');
+      text.className = 'ledger-comment-text';
+      text.textContent = comment.content;
+      body.append(meta, text);
+      row.append(body);
+      if (Number(comment.authorId) === Number(state.user?.id) || Number(comment.targetUserId) === Number(state.user?.id)) {
+        const del = document.createElement('button');
+        del.className = 'icon-button ledger-comment-delete';
+        del.type = 'button';
+        del.dataset.commentId = comment.id;
+        del.title = '删除点评';
+        del.setAttribute('aria-label', '删除点评');
+        del.append(icon('trash'));
+        row.append(del);
+      }
+      list.append(row);
+    });
+  } catch {
+    list.replaceChildren();
+  }
+}
+
 async function exportCsv() {
   const button = query('#export-button');
   setButtonLoading(button, true);
   try {
-    const response = await fetch(scoped('/api/export.csv'), { credentials: 'same-origin' });
+    const range = query('#export-range')?.value || 'all';
+    const params = new URLSearchParams({ range, month: state.month });
+    const response = await fetch(scoped(`/api/export.csv?${params}`), { credentials: 'same-origin' });
     if (!response.ok) {
       const result = await response.json();
       throw new Error(result.error || '导出失败。');
@@ -1299,7 +1380,7 @@ async function exportCsv() {
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement('a');
     link.href = url;
-    link.download = `分寸账本-${today()}.csv`;
+    link.download = `分寸账本-${range}-${today()}.csv`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast('CSV 文件已导出。');
@@ -1578,6 +1659,7 @@ const auditActionLabels = {
   'access.revoke': '撤销了个人账本查看权限',
   'member.ledger_view': '查看了成员只读账本',
   'member.ledger_export': '导出了成员只读账本 CSV',
+  'ledger.comment': '对个人账本发表了点评',
 };
 
 function renderHouseholdAuditLogs(logs) {
@@ -1888,8 +1970,11 @@ function bindEvents() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(Object.fromEntries(new FormData(form))),
       });
-      await enterWorkspace(result.user);
-      if (result.recoveryKey) showRecoveryKeyDialog(result.recoveryKey, result.user.email);
+      await enterWorkspace(result.user, undefined, { suppressOnboarding: Boolean(result.recoveryKey) });
+      if (result.recoveryKey) {
+        showRecoveryKeyDialog(result.recoveryKey, result.user.email);
+        query('#recovery-key-dialog').addEventListener('close', () => window.setTimeout(maybeStartOnboarding, 180), { once: true });
+      }
     } catch (error) {
       errorMessage(query('#auth-error'), error.message);
     } finally {
@@ -1991,6 +2076,50 @@ function bindEvents() {
     const action = event.currentTarget.dataset.bannerAction;
     if (action === 'return-personal') switchLedgerScope('personal');
     else if (action === 'export-csv') exportCsv();
+    else if (action === 'setup-recovery') {
+      openAccountDialog();
+      window.setTimeout(() => query('#account-recovery-form [name="password"]')?.focus(), 50);
+    }
+  });
+
+  query('#ledger-comment-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const input = query('#ledger-comment-input');
+    const content = input.value.trim();
+    if (!content) return toast('请输入点评内容。', 'error');
+    const submit = query('button[type="submit"]', form);
+    setButtonLoading(submit, true);
+    try {
+      const body = { scope: state.ledgerScope === 'member' ? 'member' : 'personal', month: state.month, content };
+      if (state.ledgerScope === 'member' && state.memberView) body.memberId = state.memberView.id;
+      await api('/api/ledger-comments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      input.value = '';
+      await refreshLedgerComments();
+      toast('点评已发布。');
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      setButtonLoading(submit, false);
+    }
+  });
+
+  query('#ledger-comments-list').addEventListener('click', async (event) => {
+    const btn = event.target.closest('.ledger-comment-delete');
+    if (!btn) return;
+    btn.disabled = true;
+    try {
+      await api(`/api/ledger-comments/${encodeURIComponent(btn.dataset.commentId)}`, { method: 'DELETE' });
+      await refreshLedgerComments();
+      toast('点评已删除。');
+    } catch (error) {
+      toast(error.message, 'error');
+      btn.disabled = false;
+    }
   });
 
   query('#logout-button').addEventListener('click', handleLogout);
@@ -2084,6 +2213,8 @@ function bindEvents() {
         body: JSON.stringify({ password }),
       });
       form.reset();
+      if (state.user) state.user.needsRecoveryKey = false;
+      syncContextBanner();
       query('#account-dialog').close();
       showRecoveryKeyDialog(result.recoveryKey, state.user?.email || '');
       toast('已生成新的安全恢复密钥。');
@@ -2393,8 +2524,103 @@ function bindEvents() {
   });
 }
 
+const ONBOARDING_STEPS = [
+  { selector: '#quick-add', title: '快速记一笔', desc: '随时点击右上角“记一笔”，支持区分项目场景、具体时间、地点和内容明细。' },
+  { selector: '#ledger-switch', title: '切换个人 / 家庭账本', desc: '个人私密流水与家庭共享账本完全隔离；加入家庭组并获授权后还能只读查看成员账本并写点评。' },
+  { selector: '.chart-panel', title: '多维度收支走势', desc: '可在“按月 / 按周 / 按日”间自由切换对比收入、支出与净结余；支持桌面悬停与触屏点按查看明细。' },
+  { selector: '[data-view="transactions"]', title: '明细筛选与表格导入导出', desc: '支持按时间范围（近 7 天/本周/本月/全年）导出 CSV，也可直接导入 `.csv` 与 `.xlsx` 账单。' },
+  { selector: '[data-open-theme]', title: '主题工坊与安全设置', desc: '可切换浅色/深色模式、动漫/科技/单色主题与本地壁纸，注册用户可在账户设置管理安全恢复密钥。' },
+];
+
+let onboardingStepIndex = 0;
+
+function positionOnboardingStep() {
+  const overlay = query('#onboarding-overlay');
+  if (!overlay || overlay.hidden) return;
+  const step = ONBOARDING_STEPS[onboardingStepIndex];
+  const target = query(step.selector);
+  const spotlight = query('#onboarding-spotlight');
+  const card = query('#onboarding-card');
+
+  query('#onboarding-step-badge').textContent = `${onboardingStepIndex + 1} / ${ONBOARDING_STEPS.length}`;
+  query('#onboarding-title').textContent = step.title;
+  query('#onboarding-desc').textContent = step.desc;
+  query('#onboarding-next').textContent = onboardingStepIndex >= ONBOARDING_STEPS.length - 1 ? '开始记账' : '下一步';
+
+  const pad = 6;
+  if (target && !target.closest('[hidden]') && target.getBoundingClientRect().width > 0) {
+    const rect = target.getBoundingClientRect();
+    spotlight.hidden = false;
+    spotlight.style.top = `${Math.max(4, rect.top - pad)}px`;
+    spotlight.style.left = `${Math.max(4, rect.left - pad)}px`;
+    spotlight.style.width = `${rect.width + pad * 2}px`;
+    spotlight.style.height = `${rect.height + pad * 2}px`;
+
+    const cardWidth = Math.min(window.innerWidth - 32, 340);
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const cardTop = spaceBelow > 210 ? rect.bottom + 16 : Math.max(16, rect.top - 196);
+    const cardLeft = Math.min(window.innerWidth - cardWidth - 16, Math.max(16, rect.left));
+    card.style.top = `${cardTop}px`;
+    card.style.left = `${cardLeft}px`;
+  } else {
+    spotlight.hidden = true;
+    card.style.top = `${Math.max(24, (window.innerHeight - 200) / 2)}px`;
+    card.style.left = `${Math.max(16, (window.innerWidth - Math.min(window.innerWidth - 32, 340)) / 2)}px`;
+  }
+}
+
+function finishOnboarding() {
+  const overlay = query('#onboarding-overlay');
+  if (!overlay || overlay.hidden) return;
+  overlay.hidden = true;
+  if (state.user) state.user.onboardingDone = true;
+  try {
+    window.localStorage.setItem('fencun-onboarding-done', '1');
+  } catch { /* ignore */ }
+  if (!state.isGuest) {
+    api('/api/account/onboarding', { method: 'POST' }).catch(() => {});
+  }
+}
+
+function maybeStartOnboarding() {
+  if (!state.user || state.user.onboardingDone) return;
+  if (state.isGuest) {
+    try {
+      if (window.localStorage.getItem('fencun-onboarding-done') === '1') return;
+    } catch { /* ignore */ }
+  }
+  const recoveryDialog = query('#recovery-key-dialog');
+  if (recoveryDialog?.open) {
+    recoveryDialog.addEventListener('close', () => window.setTimeout(maybeStartOnboarding, 180), { once: true });
+    return;
+  }
+  const overlay = query('#onboarding-overlay');
+  if (!overlay || !overlay.hidden) return;
+  onboardingStepIndex = 0;
+  overlay.hidden = false;
+  positionOnboardingStep();
+}
+
+function bindOnboardingEvents() {
+  const overlay = query('#onboarding-overlay');
+  if (!overlay) return;
+  overlay.addEventListener('click', (event) => {
+    if (!event.target.closest('#onboarding-card')) finishOnboarding();
+  });
+  query('#onboarding-skip').addEventListener('click', finishOnboarding);
+  query('#onboarding-next').addEventListener('click', () => {
+    if (onboardingStepIndex >= ONBOARDING_STEPS.length - 1) return finishOnboarding();
+    onboardingStepIndex += 1;
+    positionOnboardingStep();
+  });
+  window.addEventListener('resize', () => {
+    if (!overlay.hidden) positionOnboardingStep();
+  });
+}
+
 async function start() {
   bindEvents();
+  bindOnboardingEvents();
   const coldStartTimer = window.setTimeout(() => {
     const label = query('#boot-loader-text');
     if (label && !query('#boot-loader')?.hidden) {
