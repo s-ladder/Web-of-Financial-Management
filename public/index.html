@@ -121,73 +121,10 @@
           </div>
         </header>
 
-        <div class="auth-layout">
-          <div class="auth-overview">
-            <div class="auth-intro">
-              <h1>清晰记录每一笔收支，<br>个人与家庭账目各自独立。</h1>
-              <p>支持学生、上班族与家庭三套分类模板，提供月度趋势、逐日支出统计、CSV 导入导出与家庭成员只读授权查看。</p>
-            </div>
-
-            <div class="ledger-specimen" aria-hidden="true">
-              <div class="specimen-top">
-                <div class="specimen-scope">
-                  <span class="specimen-pill is-active">个人账本</span>
-                  <span class="specimen-pill">家庭账本</span>
-                </div>
-                <span class="specimen-period">本月概览</span>
-              </div>
-              <div class="specimen-metrics">
-                <div class="specimen-metric">
-                  <span>本月支出</span>
-                  <strong>¥2,486.50</strong>
-                </div>
-                <div class="specimen-metric">
-                  <span>本月收入</span>
-                  <strong class="is-income">¥6,800.00</strong>
-                </div>
-                <div class="specimen-metric">
-                  <span>当月结余</span>
-                  <strong>¥4,313.50</strong>
-                </div>
-              </div>
-              <div class="specimen-bars">
-                <div class="specimen-bar-row">
-                  <span>餐饮</span>
-                  <div class="specimen-track"><i class="specimen-fill w-54"></i></div>
-                  <span>54%</span>
-                </div>
-                <div class="specimen-bar-row">
-                  <span>交通</span>
-                  <div class="specimen-track"><i class="specimen-fill w-24"></i></div>
-                  <span>24%</span>
-                </div>
-                <div class="specimen-bar-row">
-                  <span>学习</span>
-                  <div class="specimen-track"><i class="specimen-fill w-22"></i></div>
-                  <span>22%</span>
-                </div>
-              </div>
-              <ul class="specimen-entries">
-                <li>
-                  <span class="specimen-entry-cat">餐饮</span>
-                  <span class="specimen-entry-title">午饭外卖 · 土豆牛肉盖浇饭</span>
-                  <span class="specimen-entry-meta">12:30 · 学校</span>
-                  <strong class="specimen-entry-amount is-expense">−¥26.50</strong>
-                </li>
-                <li>
-                  <span class="specimen-entry-cat">兼职</span>
-                  <span class="specimen-entry-title">设计稿结算</span>
-                  <span class="specimen-entry-meta">18:20</span>
-                  <strong class="specimen-entry-amount is-income">+¥500.00</strong>
-                </li>
-              </ul>
-            </div>
-
-            <ul class="auth-capabilities">
-              <li><span>收支结构</span>精确到分保存，项目与内容分开记录</li>
-              <li><span>家庭协作</span>邀请码建组，成员个人账本申请后只读共享</li>
-              <li><span>个性定制</span>简约、单色、动漫、科技主题与自定义壁纸</li>
-            </ul>
+        <div class="auth-layout auth-layout-clean">
+          <div class="auth-intro-clean">
+            <h1>清晰记账，分寸由心</h1>
+            <p>个人收支 · 家庭共享账本</p>
           </div>
 
           <form id="auth-form" class="auth-card" novalidate>
@@ -196,10 +133,8 @@
               <button id="auth-tab-register" class="auth-mode-tab" type="button" role="tab" aria-selected="false" data-auth-mode="register">注册新账户</button>
             </div>
 
-            <div class="auth-card-heading">
-              <h2 id="auth-title">登录分寸账本</h2>
-              <p id="auth-subtitle">使用已注册的邮箱与密码进入工作台</p>
-            </div>
+            <h2 id="auth-title" class="sr-only">登录分寸账本</h2>
+            <p id="auth-subtitle" class="sr-only">使用已注册的邮箱与密码进入工作台</p>
 
             <label id="name-field" class="field" hidden>
               <span>昵称</span>
@@ -209,9 +144,9 @@
             <label id="profile-field" class="field" hidden>
               <span>默认记账模板</span>
               <select name="profileType">
-                <option value="student">学生 · 生活费、奖学金与校园开支</option>
-                <option value="employee">上班族 · 工资、通勤与日常账单</option>
-                <option value="family">家庭 · 家庭收入与共同开支</option>
+                <option value="student">学生模板</option>
+                <option value="employee">上班族模板</option>
+                <option value="family">家庭模板</option>
               </select>
             </label>
             <label class="field">
@@ -220,9 +155,12 @@
               <span class="field-error" data-field-error="email" hidden></span>
             </label>
             <label class="field">
-              <span>密码</span>
+              <span class="field-label-row">
+                <span>密码</span>
+                <button id="forgot-password-btn" class="text-button forgot-password-link" type="button">忘记密码？</button>
+              </span>
               <div class="password-wrap">
-                <input name="password" type="password" autocomplete="current-password" placeholder="至少 8 位，含字母和数字" required minlength="8" maxlength="72">
+                <input name="password" type="password" autocomplete="current-password" placeholder="输入密码" required minlength="8" maxlength="72">
                 <button id="password-toggle" class="icon-button password-toggle" type="button" aria-label="显示密码" title="显示密码">
                   <svg class="icon eye-open"><use href="#i-eye"/></svg>
                   <svg class="icon eye-closed"><use href="#i-eye-off"/></svg>
@@ -239,11 +177,9 @@
             </button>
 
             <div id="demo-divider" class="auth-divider" hidden><span>快速体验</span></div>
-            <button id="demo-login" class="button button-outline button-full" type="button" hidden>试用本地演示账本</button>
+            <button id="demo-login" class="button button-outline button-full" type="button" hidden>试用演示账本</button>
 
-            <div class="auth-divider"><span>免注册体验</span></div>
-            <button id="guest-login" class="button button-outline button-full" type="button">以游客身份进入</button>
-            <p class="guest-login-note">游客模式支持个人记账、统计图表与 CSV 导入导出；家庭组功能需注册登录后使用。</p>
+            <button id="guest-login" class="button button-outline button-full guest-login-btn" type="button">免注册 · 游客体验</button>
 
             <p class="auth-switch-line" hidden>
               <span id="auth-switch-label">还没有账号？</span>
@@ -252,9 +188,8 @@
           </form>
         </div>
 
-        <footer class="auth-footer">
+        <footer class="auth-footer auth-footer-clean">
           <span>分寸账本</span>
-          <span>同源会话认证 · 金额按分存储</span>
         </footer>
       </section>
 
@@ -625,13 +560,13 @@
                     <span class="toolbar-divider"></span>
                     <button id="import-button" class="button button-outline action-button" type="button">
                       <svg class="icon"><use href="#i-upload"/></svg>
-                      <span>导入 CSV</span>
+                      <span>导入账单</span>
                     </button>
                     <button id="export-button" class="button button-outline action-button" type="button">
                       <svg class="icon"><use href="#i-download"/></svg>
                       <span>导出 CSV</span>
                     </button>
-                    <input id="import-file" type="file" accept=".csv,text/csv,text/plain" hidden>
+                    <input id="import-file" type="file" accept=".csv,.xlsx,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
                   </div>
                 </div>
 
@@ -1030,6 +965,19 @@
             </div>
           </form>
 
+          <form id="account-recovery-form" class="account-card-section" novalidate>
+            <h3>安全恢复密钥（用于忘记密码重设）</h3>
+            <p class="account-section-note">生成新的 16 位安全恢复密钥后会立即覆盖旧密钥；未绑定密钥的旧账户可在此补生成。</p>
+            <label class="field">
+              <span>验证当前密码</span>
+              <input name="password" type="password" autocomplete="current-password" required>
+            </label>
+            <p class="form-error" id="account-recovery-error" role="alert" hidden></p>
+            <div class="account-section-actions">
+              <button class="button button-outline" type="submit">生成 / 更换恢复密钥</button>
+            </div>
+          </form>
+
           <div class="account-card-section">
             <h3>数据备份与注销</h3>
             <p class="account-section-note">注销账户将永久删除你的个人账户、会话与个人账本流水，且无法恢复。</p>
@@ -1044,6 +992,129 @@
                 <button class="button button-outline button-danger-outline" type="submit">永久注销账户</button>
               </div>
             </form>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog id="reset-password-dialog" class="modal-dialog" aria-labelledby="reset-password-title">
+        <form id="reset-password-form" class="modal-dialog-body" method="dialog" novalidate>
+          <div class="dialog-header">
+            <div>
+              <h2 id="reset-password-title">重设登录密码</h2>
+              <p class="dialog-subtitle">使用注册邮箱与 16 位安全恢复密钥重设密码</p>
+            </div>
+            <button id="reset-password-close" class="icon-button" type="button" aria-label="关闭">
+              <svg class="icon"><use href="#i-close"/></svg>
+            </button>
+          </div>
+          <label class="field">
+            <span>注册邮箱</span>
+            <input name="email" type="email" autocomplete="email" placeholder="name@example.com" required maxlength="254">
+          </label>
+          <label class="field">
+            <span>安全恢复密钥</span>
+            <input name="recoveryKey" type="text" autocomplete="off" placeholder="XXXX-XXXX-XXXX-XXXX" required maxlength="32">
+          </label>
+          <label class="field">
+            <span>新密码</span>
+            <input name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="至少 8 位，含字母与数字" required>
+          </label>
+          <p class="form-error" id="reset-password-error" role="alert" hidden></p>
+          <div class="dialog-actions">
+            <button id="reset-password-cancel" class="button button-outline" type="button">取消</button>
+            <button class="button button-primary" type="submit">重设密码</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="recovery-key-dialog" class="modal-dialog" aria-labelledby="recovery-key-title">
+        <div class="modal-dialog-body">
+          <div class="dialog-header">
+            <div>
+              <h2 id="recovery-key-title">请妥善保存安全恢复密钥</h2>
+              <p class="dialog-subtitle">仅显示这一次；忘记密码时凭邮箱和此密钥可重设密码</p>
+            </div>
+            <button id="recovery-key-close" class="icon-button" type="button" aria-label="关闭">
+              <svg class="icon"><use href="#i-close"/></svg>
+            </button>
+          </div>
+          <div class="recovery-key-box">
+            <code id="recovery-key-value"></code>
+          </div>
+          <div class="dialog-actions recovery-key-actions">
+            <button id="recovery-key-copy" class="button button-outline" type="button">复制密钥</button>
+            <button id="recovery-key-download" class="button button-outline" type="button">下载备份 (.txt)</button>
+            <button id="recovery-key-done" class="button button-primary" type="button">我已保存</button>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog id="import-dialog" class="modal-dialog import-dialog" aria-labelledby="import-dialog-title">
+        <div class="modal-dialog-body">
+          <div class="dialog-header">
+            <div>
+              <h2 id="import-dialog-title">按模板导入账单（支持 .csv / .xlsx）</h2>
+              <p class="dialog-subtitle">请确认表头与字段格式符合模板要求；导入后默认按日期与时间最新在前排序（无具体时间排在当日顶部）</p>
+            </div>
+            <button id="import-dialog-close" class="icon-button" type="button" aria-label="关闭">
+              <svg class="icon"><use href="#i-close"/></svg>
+            </button>
+          </div>
+
+          <div class="import-guide-box">
+            <p class="import-guide-rules">
+              <strong>必填列：</strong><code>date</code>（日期 `YYYY-MM-DD`）、<code>type</code>（`expense`/`支出` 或 `income`/`收入`）、<code>category</code>（分类）、<code>amount</code>（金额）<br>
+              <strong>可选列：</strong><code>time</code>（`HH:mm:ss`）、<code>location</code>（地点）、<code>project</code>（或旧版 `note`/`备注`）、<code>content</code>（内容）。直接支持之前从系统导出并由 Excel 保存的 <code>.xlsx</code> 或 <code>.csv</code> 文件。
+            </p>
+            <div class="import-preview-wrap">
+              <table class="import-preview-table">
+                <thead>
+                  <tr>
+                    <th>date</th>
+                    <th>time</th>
+                    <th>type</th>
+                    <th>category</th>
+                    <th>amount</th>
+                    <th>location</th>
+                    <th>project</th>
+                    <th>content</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>2026-12-18</td>
+                    <td>12:30:00</td>
+                    <td>expense</td>
+                    <td>餐饮</td>
+                    <td>26.50</td>
+                    <td>学校</td>
+                    <td>午饭，外卖</td>
+                    <td>土豆牛肉盖浇饭</td>
+                  </tr>
+                  <tr>
+                    <td>2026-12-18</td>
+                    <td></td>
+                    <td>income</td>
+                    <td>兼职</td>
+                    <td>500.00</td>
+                    <td></td>
+                    <td>兼职结算</td>
+                    <td>设计稿</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="dialog-actions import-dialog-actions">
+            <button id="import-dialog-template" class="button button-outline" type="button">
+              <svg class="icon"><use href="#i-download"/></svg>
+              <span>下载 CSV 模板</span>
+            </button>
+            <button id="import-dialog-pick" class="button button-primary" type="button">
+              <svg class="icon"><use href="#i-upload"/></svg>
+              <span>选择文件并导入</span>
+            </button>
           </div>
         </div>
       </dialog>

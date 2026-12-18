@@ -299,6 +299,7 @@ function setAuthMode(registering) {
   form.dataset.mode = registering ? 'register' : 'login';
   query('#name-field').hidden = !registering;
   query('#profile-field').hidden = !registering;
+  query('#forgot-password-btn').hidden = registering;
   query('#auth-tab-login').classList.toggle('is-active', !registering);
   query('#auth-tab-login').setAttribute('aria-selected', String(!registering));
   query('#auth-tab-register').classList.toggle('is-active', registering);
@@ -310,10 +311,21 @@ function setAuthMode(registering) {
   query('#auth-switch').textContent = registering ? '返回登录' : '注册新账户';
   const password = query('[name="password"]', form);
   password.autocomplete = registering ? 'new-password' : 'current-password';
-  password.placeholder = registering ? '至少 8 位，含字母和数字' : '输入登录密码';
+  password.placeholder = registering ? '至少 8 位，含字母和数字' : '输入密码';
   password.value = '';
   clearFormErrors(form, 'data-field-error');
   errorMessage(query('#auth-error'));
+}
+
+let activeRecoveryKey = '';
+let activeRecoveryEmail = '';
+
+function showRecoveryKeyDialog(recoveryKey, email = '') {
+  if (!recoveryKey) return;
+  activeRecoveryKey = recoveryKey;
+  activeRecoveryEmail = email || state.user?.email || '';
+  query('#recovery-key-value').textContent = recoveryKey;
+  openModalDialog(query('#recovery-key-dialog'), '#recovery-key-copy');
 }
 
 function showAuth() {
@@ -1057,6 +1069,7 @@ function sortedRecords(records) {
     if (dateDiff !== 0) return dateDiff;
     const timeA = a.detailTime || '';
     const timeB = b.detailTime || '';
+    if (Boolean(timeA) !== Boolean(timeB)) return timeA ? 1 : -1;
     if (timeA !== timeB) return timeA.localeCompare(timeB) * factor;
     return (a.id - b.id) * factor;
   });
@@ -1297,22 +1310,37 @@ async function exportCsv() {
   }
 }
 
-async function importCsv(file) {
-  const button = query('#import-button');
-  setButtonLoading(button, true);
+async function importFile(file) {
+  const isXlsx = /\.xlsx$/i.test(file.name);
+  const pickBtn = query('#import-dialog-pick');
+  const mainBtn = query('#import-button');
+  setButtonLoading(pickBtn, true);
+  setButtonLoading(mainBtn, true);
   try {
-    if (file.size > 2 * 1024 * 1024) throw new Error('CSV 文件不能超过 2 MB。');
-    const result = await api(scoped('/api/import.csv'), {
+    const maxBytes = isXlsx ? 4 * 1024 * 1024 : 2 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      throw new Error(isXlsx ? 'Excel 文件不能超过 4 MB。' : 'CSV 文件不能超过 2 MB。');
+    }
+    const result = await api(scoped(isXlsx ? '/api/import.xlsx' : '/api/import.csv'), {
       method: 'POST',
-      headers: { 'Content-Type': 'text/csv; charset=utf-8' },
-      body: await file.text(),
+      headers: {
+        'Content-Type': isXlsx
+          ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : 'text/csv; charset=utf-8',
+      },
+      body: isXlsx ? await file.arrayBuffer() : await file.text(),
     });
+    const importDialog = query('#import-dialog');
+    if (importDialog?.open) importDialog.close();
+    state.sortKey = 'occurredOn';
+    state.sortDir = 'desc';
     toast(`成功导入 ${result.imported} 条记录。`);
     await refreshOverview();
   } catch (error) {
     toast(error.message, 'error');
   } finally {
-    setButtonLoading(button, false);
+    setButtonLoading(pickBtn, false);
+    setButtonLoading(mainBtn, false);
     query('#import-file').value = '';
   }
 }
@@ -1861,11 +1889,74 @@ function bindEvents() {
         body: JSON.stringify(Object.fromEntries(new FormData(form))),
       });
       await enterWorkspace(result.user);
+      if (result.recoveryKey) showRecoveryKeyDialog(result.recoveryKey, result.user.email);
     } catch (error) {
       errorMessage(query('#auth-error'), error.message);
     } finally {
       setButtonLoading(submit, false);
     }
+  });
+
+  const resetDialog = query('#reset-password-dialog');
+  const resetForm = query('#reset-password-form');
+  query('#forgot-password-btn').addEventListener('click', () => {
+    resetForm.reset();
+    const typedEmail = query('#auth-form [name="email"]').value.trim();
+    if (typedEmail) resetForm.elements.email.value = typedEmail;
+    errorMessage(query('#reset-password-error'));
+    openModalDialog(resetDialog, typedEmail ? '[name="recoveryKey"]' : '[name="email"]');
+  });
+  query('#reset-password-close').addEventListener('click', () => resetDialog.close());
+  query('#reset-password-cancel').addEventListener('click', () => resetDialog.close());
+  resetDialog.addEventListener('click', (event) => {
+    if (event.target === resetDialog) resetDialog.close();
+  });
+  resetForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const err = query('#reset-password-error');
+    errorMessage(err);
+    const submit = query('button[type="submit"]', resetForm);
+    setButtonLoading(submit, true);
+    try {
+      const payload = Object.fromEntries(new FormData(resetForm));
+      const result = await api('/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      resetDialog.close();
+      query('#auth-form [name="email"]').value = payload.email.trim();
+      toast('密码已重设，请使用新密码登录。');
+      if (result.recoveryKey) showRecoveryKeyDialog(result.recoveryKey, payload.email.trim());
+    } catch (error) {
+      errorMessage(err, error.message);
+    } finally {
+      setButtonLoading(submit, false);
+    }
+  });
+
+  const recoveryDialog = query('#recovery-key-dialog');
+  query('#recovery-key-close').addEventListener('click', () => recoveryDialog.close());
+  query('#recovery-key-done').addEventListener('click', () => recoveryDialog.close());
+  recoveryDialog.addEventListener('click', (event) => {
+    if (event.target === recoveryDialog) recoveryDialog.close();
+  });
+  query('#recovery-key-copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(activeRecoveryKey);
+      toast('安全恢复密钥已复制。');
+    } catch {
+      toast('复制失败，请手动选中或下载备份文件。', 'error');
+    }
+  });
+  query('#recovery-key-download').addEventListener('click', () => {
+    const content = `分寸账本安全恢复密钥\r\n账户邮箱：${activeRecoveryEmail}\r\n恢复密钥：${activeRecoveryKey}\r\n\r\n请妥善保管此文件，勿泄漏给他人。忘记密码时可凭此密钥在登录页重设密码。\r\n`;
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '分寸账本-恢复密钥.txt';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
   query('#demo-login').addEventListener('click', async (event) => {
@@ -1915,6 +2006,8 @@ function bindEvents() {
     errorMessage(query('#account-profile-error'));
     query('#account-password-form').reset();
     errorMessage(query('#account-password-error'));
+    query('#account-recovery-form').reset();
+    errorMessage(query('#account-recovery-error'));
     query('#account-delete-form').reset();
     errorMessage(query('#account-delete-error'));
     openModalDialog(dialog, '#account-profile-form [name="name"]');
@@ -1969,6 +2062,31 @@ function bindEvents() {
       });
       form.reset();
       toast('密码已更新，其余设备会话已自动退出。');
+    } catch (error) {
+      errorMessage(err, error.message);
+    } finally {
+      setButtonLoading(submit, false);
+    }
+  });
+  query('#account-recovery-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const err = query('#account-recovery-error');
+    errorMessage(err);
+    const password = form.elements.password.value;
+    if (!password) return errorMessage(err, '请输入当前密码。');
+    const submit = query('button[type="submit"]', form);
+    setButtonLoading(submit, true);
+    try {
+      const result = await api('/api/account/recovery-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      form.reset();
+      query('#account-dialog').close();
+      showRecoveryKeyDialog(result.recoveryKey, state.user?.email || '');
+      toast('已生成新的安全恢复密钥。');
     } catch (error) {
       errorMessage(err, error.message);
     } finally {
@@ -2245,10 +2363,17 @@ function bindEvents() {
   });
 
   query('#export-button').addEventListener('click', exportCsv);
-  query('#import-button').addEventListener('click', () => query('#import-file').click());
+  const importDialog = query('#import-dialog');
+  query('#import-button').addEventListener('click', () => openModalDialog(importDialog, '#import-dialog-pick'));
+  query('#import-dialog-close').addEventListener('click', () => importDialog.close());
+  importDialog.addEventListener('click', (event) => {
+    if (event.target === importDialog) importDialog.close();
+  });
+  query('#import-dialog-template').addEventListener('click', downloadTemplate);
+  query('#import-dialog-pick').addEventListener('click', () => query('#import-file').click());
   query('#import-file').addEventListener('change', (event) => {
     const [file] = event.currentTarget.files;
-    if (file) importCsv(file);
+    if (file) importFile(file);
   });
   query('#template-download').addEventListener('click', downloadTemplate);
   const searchKbd = query('#record-search-kbd');

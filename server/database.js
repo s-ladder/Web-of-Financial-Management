@@ -119,12 +119,16 @@ const postgresSchema = `
     email TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     password_salt TEXT NOT NULL,
+    recovery_hash TEXT,
+    recovery_salt TEXT,
     profile_type TEXT NOT NULL DEFAULT 'student' CHECK (profile_type IN ('student', 'employee', 'family')),
     is_guest BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_type TEXT NOT NULL DEFAULT 'student' CHECK (profile_type IN ('student', 'employee', 'family'));
   ALTER TABLE users ADD COLUMN IF NOT EXISTS is_guest BOOLEAN NOT NULL DEFAULT FALSE;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_hash TEXT;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_salt TEXT;
   CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -236,6 +240,8 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
       email TEXT NOT NULL UNIQUE COLLATE NOCASE,
       password_hash TEXT NOT NULL,
       password_salt TEXT NOT NULL,
+      recovery_hash TEXT,
+      recovery_salt TEXT,
       profile_type TEXT NOT NULL DEFAULT 'student',
     is_guest INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -313,6 +319,12 @@ export async function createDatabase(databasePath, { seedDemo = false, databaseU
   }
   if (!userColumns.some((column) => column.name === 'is_guest')) {
     await db.exec('ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!userColumns.some((column) => column.name === 'recovery_hash')) {
+    await db.exec('ALTER TABLE users ADD COLUMN recovery_hash TEXT');
+  }
+  if (!userColumns.some((column) => column.name === 'recovery_salt')) {
+    await db.exec('ALTER TABLE users ADD COLUMN recovery_salt TEXT');
   }
   let transactionColumns = connection.prepare('PRAGMA table_info(transactions)').all();
   if (!transactionColumns.some((column) => column.name === 'household_id')) {

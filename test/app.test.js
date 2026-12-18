@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { deflateRawSync } from 'node:zlib';
 import { createApp } from '../server/app.js';
 
 async function launch(t, options = {}) {
@@ -184,16 +185,18 @@ test('CSV import remains backward compatible and round-trips all optional detail
   assert.equal(detailedImport.response.status, 201);
   assert.equal(detailedImport.payload.imported, 2);
   const records = await server.request(`/api/transactions?month=${date.slice(0, 7)}`);
-  assert.equal(records.payload.transactions[0].location, '');
-  assert.equal(records.payload.transactions[0].content, '设计稿结算');
-  assert.equal(records.payload.transactions[0].project, '兼职结算');
-  assert.equal(records.payload.transactions[1].detailTime, '12:30:45');
-  assert.equal(records.payload.transactions[1].location, '图书馆');
-  assert.equal(records.payload.transactions[1].content, '参考书');
-  assert.equal(records.payload.transactions[1].project, '学习资料');
-  assert.equal(records.payload.transactions[2].location, '学校');
-  assert.equal(records.payload.transactions[2].content, '');
-  assert.equal(records.payload.transactions[2].project, '午餐, 加豆浆');
+  assert.equal(records.payload.transactions[0].detailTime, '');
+  assert.equal(records.payload.transactions[0].location, '学校');
+  assert.equal(records.payload.transactions[0].content, '');
+  assert.equal(records.payload.transactions[0].project, '午餐, 加豆浆');
+  assert.equal(records.payload.transactions[1].detailTime, '18:00:00');
+  assert.equal(records.payload.transactions[1].location, '');
+  assert.equal(records.payload.transactions[1].content, '设计稿结算');
+  assert.equal(records.payload.transactions[1].project, '兼职结算');
+  assert.equal(records.payload.transactions[2].detailTime, '12:30:45');
+  assert.equal(records.payload.transactions[2].location, '图书馆');
+  assert.equal(records.payload.transactions[2].content, '参考书');
+  assert.equal(records.payload.transactions[2].project, '学习资料');
   const searchByLocation = await server.request(
     `/api/transactions?month=${date.slice(0, 7)}&q=${encodeURIComponent('图书馆')}`,
   );
@@ -769,4 +772,135 @@ test('amount precision, recent cap, invite visibility, account rate limit, gzip,
   await migratedApp.locals.database.run('DELETE FROM households WHERE id = ?', 10);
   const orphan = await migratedApp.locals.database.get('SELECT id FROM transactions WHERE id = ?', 1);
   assert.equal(orphan, undefined);
+});
+
+function buildMinimalXlsx(files) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const [name, text] of files) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const compressed = deflateRawSync(Buffer.from(text, 'utf8'));
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(8, 8);
+    localHeader.writeUInt32LE(compressed.length, 18);
+    localHeader.writeUInt32LE(Buffer.byteLength(text, 'utf8'), 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    locals.push(localHeader, nameBuf, compressed);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(8, 10);
+    centralHeader.writeUInt32LE(compressed.length, 20);
+    centralHeader.writeUInt32LE(Buffer.byteLength(text, 'utf8'), 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt32LE(offset, 42);
+    centrals.push(centralHeader, nameBuf);
+
+    offset += localHeader.length + nameBuf.length + compressed.length;
+  }
+  const cdBuffer = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(cdBuffer.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cdBuffer, eocd]);
+}
+
+test('recovery key password reset, date+time sorting with empty time first, and xlsx import work', async (t) => {
+  const server = await launch(t);
+  const reg = await server.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: '重置测试', email: 'reset-flow@example.com', password: 'Fencun2026!', profileType: 'student' },
+  });
+  assert.equal(reg.response.status, 201);
+  assert.match(reg.payload.recoveryKey, /^[A-F0-9]{4}(?:-[A-F0-9]{4}){3}$/);
+  const oldCookie = server.cookie();
+
+  // Wrong recovery key must fail
+  const badReset = await server.request('/api/auth/reset-password', {
+    method: 'POST',
+    body: { email: 'reset-flow@example.com', recoveryKey: '0000-0000-0000-0000', newPassword: 'ResetPass2026!' },
+  });
+  assert.equal(badReset.response.status, 401);
+
+  // Valid recovery key resets password, rotates key, and revokes old session
+  const reset = await server.request('/api/auth/reset-password', {
+    method: 'POST',
+    body: { email: 'reset-flow@example.com', recoveryKey: reg.payload.recoveryKey, newPassword: 'ResetPass2026!' },
+  });
+  assert.equal(reset.response.status, 200);
+  assert.notEqual(reset.payload.recoveryKey, reg.payload.recoveryKey);
+  assert.equal((await server.request('/api/session', { cookie: oldCookie })).response.status, 401);
+
+  const loginNew = await server.request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'reset-flow@example.com', password: 'ResetPass2026!' },
+  });
+  assert.equal(loginNew.response.status, 200);
+  const cookie = server.cookie();
+
+  // Rotate recovery key inside account settings
+  const rotateKey = await server.request('/api/account/recovery-key', {
+    cookie,
+    method: 'POST',
+    body: { password: 'ResetPass2026!' },
+  });
+  assert.equal(rotateKey.response.status, 200);
+  assert.match(rotateKey.payload.recoveryKey, /^[A-F0-9]{4}(?:-[A-F0-9]{4}){3}$/);
+
+  // XLSX import with prefixed XML (<x:...>), serial dates, fractional times, float-tail amount, and empty trailing row
+  const fixedXlsx = buildMinimalXlsx([
+    ['xl/workbook.xml', '<x:workbook xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheets><x:sheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" name="Sheet1" sheetId="1" r:id="rId1"/></x:sheets></x:workbook>'],
+    ['xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet1.xml" Id="rId1"/><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="/xl/sharedStrings.xml" Id="rId2"/></Relationships>'],
+    ['xl/sharedStrings.xml', '<x:sst xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:si><x:t>date</x:t></x:si><x:si><x:t>time</x:t></x:si><x:si><x:t>type</x:t></x:si><x:si><x:t>category</x:t></x:si><x:si><x:t>amount</x:t></x:si><x:si><x:t>note</x:t></x:si><x:si><x:t>expense</x:t></x:si><x:si><x:t>餐饮</x:t></x:si><x:si><x:t>无时间记录</x:t></x:si><x:si><x:t>晚饭</x:t></x:si><x:si><x:t>早餐</x:t></x:si></x:sst>'],
+    ['xl/worksheets/sheet1.xml', [
+      '<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData>',
+      '<x:row r="1"><x:c r="A1" t="s"><x:v>0</x:v></x:c><x:c r="B1" t="s"><x:v>1</x:v></x:c><x:c r="C1" t="s"><x:v>2</x:v></x:c><x:c r="D1" t="s"><x:v>3</x:v></x:c><x:c r="E1" t="s"><x:v>4</x:v></x:c><x:c r="F1" t="s"><x:v>5</x:v></x:c></x:row>',
+      '<x:row r="2"><x:c r="A2"><x:v>46345</x:v></x:c><x:c r="B2"><x:v>0.3333333333333333</x:v></x:c><x:c r="C2" t="s"><x:v>6</x:v></x:c><x:c r="D2" t="s"><x:v>7</x:v></x:c><x:c r="E2"><x:v>8.5</x:v></x:c><x:c r="F2" t="s"><x:v>10</x:v></x:c></x:row>',
+      '<x:row r="3"><x:c r="A3"><x:v>46345</x:v></x:c><x:c r="B3"><x:v>0.75</x:v></x:c><x:c r="C3" t="s"><x:v>6</x:v></x:c><x:c r="D3" t="s"><x:v>7</x:v></x:c><x:c r="E3"><x:v>16.989999999999998</x:v></x:c><x:c r="F3" t="s"><x:v>9</x:v></x:c></x:row>',
+      '<x:row r="4"><x:c r="A4"><x:v>46345</x:v></x:c><x:c r="C4" t="s"><x:v>6</x:v></x:c><x:c r="D4" t="s"><x:v>7</x:v></x:c><x:c r="E4"><x:v>12</x:v></x:c><x:c r="F4" t="s"><x:v>8</x:v></x:c></x:row>',
+      '<x:row r="5"><x:c r="A5"><x:v></x:v></x:c></x:row>',
+      '</x:sheetData></x:worksheet>',
+    ].join('')],
+  ]);
+
+  const imported = await server.request('/api/import.xlsx', {
+    cookie,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    body: fixedXlsx,
+  });
+  assert.equal(imported.response.status, 201);
+  assert.equal(imported.payload.imported, 3);
+
+  const list = await server.request('/api/transactions?month=2026-11', { cookie });
+  assert.equal(list.response.status, 200);
+  // Expect order on 2026-11-19: empty time first ('无时间记录'), then 18:00:00 ('晚饭', 1699 cents), then 08:00:00 ('早餐')
+  assert.deepEqual(
+    list.payload.transactions.map((tx) => [tx.occurredOn, tx.detailTime, tx.amount, tx.project]),
+    [
+      ['2026-11-19', '', 1200, '无时间记录'],
+      ['2026-11-19', '18:00:00', 1699, '晚饭'],
+      ['2026-11-19', '08:00:00', 850, '早餐'],
+    ],
+  );
+
+  // If workspace sample exported workbook exists locally, verify end-to-end import succeeds too
+  if (existsSync('分寸账本-2026-11-20.xlsx')) {
+    const sampleImport = await server.request('/api/import.xlsx', {
+      cookie,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+      body: readFileSync('分寸账本-2026-11-20.xlsx'),
+    });
+    assert.equal(sampleImport.response.status, 201);
+    assert.equal(sampleImport.payload.imported, 25);
+  }
 });

@@ -29,6 +29,7 @@
 - 浅色 / 深色（黑夜）模式切换，支持系统偏好检测与 `localStorage` 持久化。
 - 主题与视觉工坊（`public/theme-studio.js`、`public/theme-boot.js`）：支持零闪烁首屏引导、素雅简约/纯粹单色/樱落星海（动漫）/量子科技四大主题缩略预览、任意单色取色器、内置与本地上传自定义壁纸、动态粒子画布、卡片聚光光晕与汇总数字滚动递增动画。
 - Material 3 交互打磨：首屏灰色旋转加载圈（含冷启动提示）、顶栏细线进度条、按钮提交 Spinner、骨架屏占位、Snackbar 关闭动效、密码显隐切换与表单内联校验、月份步进器、明细表头排序、移动端卡片化明细列表、走势图垂直准星联合浮层以及游客/只读上下文横幅。
+- 简洁单列居中认证页（移除冗余卡片与长段落说明）、忘记密码自服务重设（16 位安全恢复密钥 `recovery_hash`）、导入弹窗模板预览与模板下载、默认按日期/时间最新在前且无时间置顶排序、以及原生零依赖 `.xlsx`（Excel 导出表）与 `.csv` 导入兼容（支持 Excel 序列号日期/小数时间与浮点尾部金额）。
 - 图表悬停 Tooltip 与页面内自定义确认弹窗（替换原生 `window.confirm`）。
 - 账户与安全治理：`GET /api/health` 数据库探活、同源与 `Sec-Fetch-Site` 跨站写请求（CSRF）防护、账本访问申请取消（pending）与授权撤销（approved）、`audit_logs` 家庭组与成员只读访问审计日志、7 天以上无活跃会话游客自动清理，以及登录态账户资料/分类模板修改、密码修改（同时失效旧会话）与账户永久注销。
 - 用户注册、登录、退出和服务端 Cookie 会话。
@@ -49,7 +50,7 @@
 ### 当前未完成或暂未规划
 
 - 没有独立 NGINX；当前由 Express 直接提供页面（含 gzip 传输压缩）与 API，Render 外层代理负责 HTTPS。
-- 未接入第三方发信服务下的“邮箱验证”与“忘记密码邮件重置”流程（已登录用户支持修改密码与永久注销账户）。
+- 未接入第三方发信服务下的“邮箱验证”；忘记密码已支持凭 16 位“安全恢复密钥”自服务验证并重设密码（含密钥轮换）。
 - 家庭邀请码目前仍只对创建者展示且无自动过期时间，可通过“更换邀请码”手动使旧邀请码失效。
 - 跨成员个人账本访问支持申请取消与已同意授权撤销，但尚未设自动定时过期。
 - CSV 导入采用追加模式，不做去重或覆盖；`audit_logs` 自动清理 180 天以前的历史记录。
@@ -92,6 +93,7 @@ Express 5 / Node.js 22
 
 - `server/index.js`：启动入口，加载 `.env.local`/`.env`，创建 Express 服务并监听端口。
 - `server/app.js`：主要 API、认证、会话、账本权限、CSV 解析和安全响应头。
+- `server/xlsx.js`：零依赖纯 Node.js（基于内置 `node:zlib`）`.xlsx` ZIP/XML 工作表解析器。
 - `server/database.js`：SQLite/PostgreSQL 数据库适配器、建表语句、启动迁移和演示数据。
 
 ### 前端
@@ -286,6 +288,7 @@ GoDaddy DNS 当前曾配置为：
 
 - `POST /api/auth/register`
 - `POST /api/auth/login`
+- `POST /api/auth/reset-password`
 - `POST /api/auth/guest`
 - `POST /api/auth/demo`：仅非生产演示模式可用
 - `POST /api/auth/logout`
@@ -294,6 +297,7 @@ GoDaddy DNS 当前曾配置为：
 - `GET /api/health`
 - `PATCH /api/account/profile`
 - `POST /api/account/password`
+- `POST /api/account/recovery-key`
 - `DELETE /api/account`
 
 ### 账本
@@ -306,6 +310,7 @@ GoDaddy DNS 当前曾配置为：
 - `DELETE /api/transactions/:id`
 - `GET /api/export.csv`
 - `POST /api/import.csv`
+- `POST /api/import.xlsx`
 
 ### 家庭组
 

@@ -82,13 +82,15 @@ Express（server/index.js、server/app.js）
 | `GET /api/config` | 公开 | 返回演示模式状态。 |
 | `GET /api/health` | 公开 | 执行 `SELECT 1` 检测数据库连通性，正常返回 `200`，异常返回 `503`。 |
 | `GET /api/session` | Cookie 会话 | 检查会话并返回公开用户信息。 |
-| `POST /api/auth/register` | 公开 | 注册账户并创建会话。 |
+- `POST /api/auth/register` | 公开 | 注册账户、创建会话并返回一次性 16 位安全恢复密钥。 |
 | `POST /api/auth/login` | 公开 | 验证账户并创建会话。 |
+| `POST /api/auth/reset-password` | 公开 | 校验注册邮箱与安全恢复密钥后重设密码、失效旧会话并轮换新恢复密钥。 |
 | `POST /api/auth/logout` | Cookie 可选 | 删除当前会话并清理 Cookie。 |
 | `POST /api/auth/demo` | 仅演示模式 | 创建演示账户会话；生产禁用。 |
 | `POST /api/auth/guest` | 公开 | 创建游客会话并节流清理 7 天以上过期无主游客数据（含关联审计记录）。 |
 | `PATCH /api/account/profile` | 注册用户 | 修改账户昵称与分类模板。 |
 | `POST /api/account/password` | 注册用户 | 验证当前密码后更新密码并注销其余设备会话。 |
+| `POST /api/account/recovery-key` | 注册用户 | 验证当前密码后生成或轮换安全恢复密钥。 |
 | `DELETE /api/account` | 注册用户 | 验证密码后永久注销账户与个人数据。 |
 | `GET /api/categories` | 登录 | 返回收入与支出分类。 |
 | `GET /api/dashboard?month=YYYY-MM` | 登录 | 返回月度汇总、上月对照、完整支出分类、逐日收支、最大单笔支出、最近六个月趋势和最近 5 条记录。 |
@@ -97,7 +99,8 @@ Express（server/index.js、server/app.js）
 | `PUT /api/transactions/:id` | 登录 | 更新当前用户拥有的流水。 |
 | `DELETE /api/transactions/:id` | 登录 | 删除当前用户拥有的流水，成功返回 `204`。 |
 | `GET /api/export.csv` | 登录 | 导出当前用户全部流水。 |
-| `POST /api/import.csv` | 登录 | 校验并原子导入当前用户的 CSV 流水。 |
+| `POST /api/import.csv` | 登录 | 校验并原子导入当前用户的 CSV 流水（兼容 Excel 序列日期、小数时间与浮点尾数）。 |
+| `POST /api/import.xlsx` | 登录 | 解析 `.xlsx` Excel 工作表并原子导入流水（最高 4 MB / 1,000 行）。 |
 | `POST /api/household/access-requests` | 登录且已加入家庭组 | 向同家庭成员申请查看对方个人账本。 |
 | `PATCH /api/household/access-requests/:requestId` | 目标成员 | 使用 `action=approve` 或 `action=reject` 处理访问请求。 |
 | `DELETE /api/household/access-requests/:requestId` | 申请人/目标成员 | 申请人取消待处理申请，或目标成员撤销已生效的只读授权。 |

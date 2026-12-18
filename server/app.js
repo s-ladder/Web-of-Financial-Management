@@ -5,6 +5,7 @@ import { createGzip } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { allCategories, categoriesForProfile, createDatabase, profileTypes } from './database.js';
+import { parseXlsx } from './xlsx.js';
 
 const scrypt = promisify(scryptCallback);
 const currentFile = fileURLToPath(import.meta.url);
@@ -162,9 +163,62 @@ function parseCsv(text) {
 }
 
 function amountFromCsv(value) {
-  const cleaned = value.trim().replace(/[￥¥,\s]/g, '');
-  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(cleaned)) return NaN;
-  return cleaned;
+  const cleaned = String(value ?? '').trim().replace(/[￥¥,\s]/g, '');
+  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(cleaned)) return NaN;
+  const parsed = Number(cleaned);
+  if (!Number.isFinite(parsed) || parsed <= 0) return NaN;
+  if (/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(cleaned)) return cleaned;
+  // Normalize Excel IEEE-754 floating-point tails such as "16.989999999999998" -> "16.99"
+  return (Math.round((parsed + 1e-9) * 100) / 100).toFixed(2);
+}
+
+function normalizeImportDate(value) {
+  const text = String(value ?? '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  const slashMatch = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(text);
+  if (slashMatch) {
+    return `${slashMatch[1]}-${slashMatch[2].padStart(2, '0')}-${slashMatch[3].padStart(2, '0')}`;
+  }
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    const serial = Math.floor(Number(text));
+    if (serial >= 20000 && serial <= 80000) {
+      return new Date(Date.UTC(1899, 11, 30) + serial * 86_400_000).toISOString().slice(0, 10);
+    }
+  }
+  return text;
+}
+
+function normalizeImportTime(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  const hmsMatch = /^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/.exec(text);
+  if (hmsMatch) {
+    const hour = Number(hmsMatch[1]);
+    if (hour >= 0 && hour <= 23) {
+      return `${String(hour).padStart(2, '0')}:${hmsMatch[2]}:${hmsMatch[3] ?? '00'}`;
+    }
+  }
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    const numeric = Number(text);
+    const fraction = numeric >= 1 ? numeric - Math.floor(numeric) : numeric;
+    if (numeric >= 0 && (numeric < 1 || fraction > 0)) {
+      const totalSeconds = Math.round(fraction * 86_400) % 86_400;
+      const hours = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
+      const minutes = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+      const seconds = String(totalSeconds % 60).padStart(2, '0');
+      return `${hours}:${minutes}:${seconds}`;
+    }
+  }
+  return text;
+}
+
+function generateRecoveryKey() {
+  const hex = randomBytes(8).toString('hex').toUpperCase();
+  return `${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}`;
+}
+
+function normalizeRecoveryKey(value) {
+  return String(value ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
 function compressionMiddleware(req, res, next) {
@@ -632,13 +686,18 @@ export async function createApp({
 
     const salt = randomBytes(16).toString('hex');
     const passwordHash = (await scrypt(password, salt, 64)).toString('hex');
+    const recoveryKey = generateRecoveryKey();
+    const recoverySalt = randomBytes(16).toString('hex');
+    const recoveryHash = (await scrypt(normalizeRecoveryKey(recoveryKey), recoverySalt, 64)).toString('hex');
     try {
-      const result = await db.run('INSERT INTO users (name, email, password_hash, password_salt, profile_type) VALUES (?, ?, ?, ?, ?)',
-        name, email, passwordHash, salt, profileType);
+      const result = await db.run(
+        'INSERT INTO users (name, email, password_hash, password_salt, recovery_hash, recovery_salt, profile_type) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        name, email, passwordHash, salt, recoveryHash, recoverySalt, profileType,
+      );
       const user = { id: Number(result.lastInsertRowid), name, email, profileType };
       await setSession(res, user.id);
       loginAttempts.delete(authAttemptKey(req));
-      return res.status(201).json({ user });
+      return res.status(201).json({ user, recoveryKey });
     } catch (error) {
       if (error.code === '23505' || error.message.includes('UNIQUE constraint failed: users.email')) {
         return res.status(409).json({ error: '该邮箱已注册。' });
@@ -662,6 +721,50 @@ export async function createApp({
     loginAttempts.delete(authAttemptKey(req));
     await setSession(res, row.id);
     return res.json({ user: publicUser(row) });
+  });
+
+  app.post('/api/auth/reset-password', rateLimitAuth, async (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const recoveryKey = normalizeRecoveryKey(req.body?.recoveryKey);
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: '请输入有效的注册邮箱。' });
+    if (recoveryKey.length < 12) return res.status(400).json({ error: '请输入有效的 16 位安全恢复密钥。' });
+    if (!passwordPolicy.test(newPassword)) {
+      return res.status(400).json({ error: '新密码需为 8 到 72 位，并包含字母和数字。' });
+    }
+
+    const row = await db.get(
+      'SELECT id, is_guest AS "isGuest", recovery_hash, recovery_salt FROM users WHERE lower(email) = ?',
+      email,
+    );
+    const salt = row?.recovery_salt ?? '0'.repeat(32);
+    const storedHash = row?.recovery_hash ?? '0'.repeat(128);
+    const attemptedHash = (await scrypt(recoveryKey, salt, 64)).toString('hex');
+    const valid = Boolean(row && !row.isGuest && row.recovery_hash)
+      && timingSafeEqual(Buffer.from(attemptedHash, 'hex'), Buffer.from(storedHash, 'hex'));
+    if (!valid) {
+      recordFailedAuth(req);
+      if (row && !row.isGuest && !row.recovery_hash) {
+        return res.status(400).json({ error: '该账户尚未生成安全恢复密钥，请登录后在“账户与安全设置”中生成。' });
+      }
+      return res.status(401).json({ error: '邮箱或安全恢复密钥不正确。' });
+    }
+
+    const newSalt = randomBytes(16).toString('hex');
+    const newPasswordHash = (await scrypt(newPassword, newSalt, 64)).toString('hex');
+    const nextRecoveryKey = generateRecoveryKey();
+    const nextRecoverySalt = randomBytes(16).toString('hex');
+    const nextRecoveryHash = (await scrypt(normalizeRecoveryKey(nextRecoveryKey), nextRecoverySalt, 64)).toString('hex');
+
+    await db.transaction(async (transaction) => {
+      await transaction.run(
+        'UPDATE users SET password_hash = ?, password_salt = ?, recovery_hash = ?, recovery_salt = ? WHERE id = ?',
+        newPasswordHash, newSalt, nextRecoveryHash, nextRecoverySalt, row.id,
+      );
+      await transaction.run('DELETE FROM sessions WHERE user_id = ?', row.id);
+    });
+    loginAttempts.delete(authAttemptKey(req));
+    return res.json({ ok: true, recoveryKey: nextRecoveryKey });
   });
 
   app.post('/api/auth/demo', async (req, res) => {
@@ -729,6 +832,23 @@ export async function createApp({
       await db.run('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', req.user.id, hashSessionToken(currentToken));
     }
     return res.json({ ok: true });
+  });
+
+  app.post('/api/account/recovery-key', requireUser, requireRegisteredUser, rateLimitAccount, async (req, res) => {
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const row = await db.get('SELECT password_hash, password_salt FROM users WHERE id = ?', req.user.id);
+    if (!row) return res.status(401).json({ error: '登录已失效。' });
+    const attemptedHash = (await scrypt(password.slice(0, 72), row.password_salt, 64)).toString('hex');
+    if (!timingSafeEqual(Buffer.from(attemptedHash, 'hex'), Buffer.from(row.password_hash, 'hex'))) {
+      incrementRateLimit(accountAttempts, accountAttemptKey(req));
+      return res.status(401).json({ error: '当前密码验证失败。' });
+    }
+    accountAttempts.delete(accountAttemptKey(req));
+    const recoveryKey = generateRecoveryKey();
+    const recoverySalt = randomBytes(16).toString('hex');
+    const recoveryHash = (await scrypt(normalizeRecoveryKey(recoveryKey), recoverySalt, 64)).toString('hex');
+    await db.run('UPDATE users SET recovery_hash = ?, recovery_salt = ? WHERE id = ?', recoveryHash, recoverySalt, req.user.id);
+    return res.json({ recoveryKey });
   });
 
   app.delete('/api/account', requireUser, requireRegisteredUser, rateLimitAccount, async (req, res) => {
@@ -1024,9 +1144,10 @@ export async function createApp({
       db.all(`
         SELECT id, kind, amount, category, COALESCE(NULLIF(project, ''), note, '') AS project,
           COALESCE(NULLIF(project, ''), note, '') AS note, occurred_on AS "occurredOn",
+          detail_time AS "detailTime",
           (SELECT name FROM users WHERE users.id = transactions.user_id) AS "createdBy"
         FROM transactions WHERE ${ledgerCondition} AND occurred_on >= ? AND occurred_on < ?
-        ORDER BY occurred_on DESC, id DESC LIMIT 5
+        ORDER BY occurred_on DESC, CASE WHEN COALESCE(detail_time, '') = '' THEN 0 ELSE 1 END ASC, detail_time DESC, id DESC LIMIT 5
       `, ledgerValue, monthStart, nextMonthStart),
     ]);
     const dailyByDate = new Map(dailyRows.map((row) => [row.date, row]));
@@ -1095,7 +1216,7 @@ export async function createApp({
         detail_time AS "detailTime", location, content,
         (SELECT name FROM users WHERE users.id = transactions.user_id) AS "createdBy"
       FROM transactions WHERE ${conditions.join(' AND ')}
-      ORDER BY occurred_on DESC, id DESC LIMIT 1000
+      ORDER BY occurred_on DESC, CASE WHEN COALESCE(detail_time, '') = '' THEN 0 ELSE 1 END ASC, detail_time DESC, id DESC LIMIT 1000
     `, ...params);
     return res.json({ month, transactions: rows.map((row) => ({
       ...row,
@@ -1187,7 +1308,8 @@ export async function createApp({
   app.get('/api/export.csv', requireUser, requireLedger, async (req, res) => {
     const rows = await db.all(`
       SELECT occurred_on AS "date", kind, category, amount, project, detail_time AS "detailTime", location, content
-      FROM transactions WHERE ${req.ledger.condition} ORDER BY occurred_on DESC, id DESC
+      FROM transactions WHERE ${req.ledger.condition}
+      ORDER BY occurred_on DESC, CASE WHEN COALESCE(detail_time, '') = '' THEN 0 ELSE 1 END ASC, detail_time DESC, id DESC
     `, req.ledger.value);
     if (req.ledger.readOnly && req.ledger.auditHouseholdId) {
       await recordAudit({
@@ -1224,18 +1346,12 @@ export async function createApp({
     return res.send(`\uFEFF${lines.join('\r\n')}`);
   });
 
-  app.post('/api/import.csv', requireUser, requireLedger, requireWritableLedger, express.text({ type: ['text/csv', 'text/plain'], limit: '2mb' }), async (req, res) => {
-    if (typeof req.body !== 'string' || req.body.trim() === '') return res.status(400).json({ error: '请选择非空 CSV 文件。' });
-    let rows;
-    try {
-      rows = parseCsv(req.body.replace(/^\uFEFF/, ''));
-    } catch (error) {
-      return res.status(400).json({ error: error.message });
-    }
-    if (rows.length < 2) return res.status(400).json({ error: 'CSV 至少需要一行表头和一条记录。' });
+  async function importTabularRows(rawRows, req, res) {
+    const rows = rawRows.filter((row) => row.some((cell) => String(cell ?? '').trim() !== ''));
+    if (rows.length < 2) return res.status(400).json({ error: '文件至少需要一行表头和一条记录。' });
     if (rows.length > 1001) return res.status(400).json({ error: '单次最多导入 1,000 条记录。' });
 
-    const heading = rows[0].map((value) => value.trim().toLowerCase());
+    const heading = rows[0].map((value) => String(value ?? '').trim().toLowerCase());
     const locate = (...names) => heading.findIndex((value) => names.includes(value));
     const dateIndex = locate('date', '日期');
     const typeIndex = locate('type', 'kind', '类型');
@@ -1253,8 +1369,11 @@ export async function createApp({
 
     const validatedRows = [];
     for (let index = 1; index < rows.length; index += 1) {
-      const row = rows[index];
-      if (row.length !== heading.length) return res.status(400).json({ error: `第 ${index + 1} 行列数不匹配。` });
+      const sourceRow = rows[index];
+      if (sourceRow.length > heading.length && sourceRow.slice(heading.length).some((cell) => String(cell ?? '').trim() !== '')) {
+        return res.status(400).json({ error: `第 ${index + 1} 行列数超出表头。` });
+      }
+      const row = Array.from({ length: heading.length }, (_, col) => String(sourceRow[col] ?? ''));
       const rawKind = row[typeIndex].trim().toLowerCase();
       const kind = ['expense', '支出'].includes(rawKind) ? 'expense' : ['income', '收入'].includes(rawKind) ? 'income' : '';
       const validated = safeTransaction({
@@ -1262,8 +1381,8 @@ export async function createApp({
         amount: amountFromCsv(row[amountIndex]),
         category: row[categoryIndex].trim(),
         project: projectValueIndex < 0 ? '' : row[projectValueIndex],
-        occurredOn: row[dateIndex].trim(),
-        detailTime: timeIndex < 0 ? '' : row[timeIndex],
+        occurredOn: normalizeImportDate(row[dateIndex]),
+        detailTime: timeIndex < 0 ? '' : normalizeImportTime(row[timeIndex]),
         location: locationIndex < 0 ? '' : row[locationIndex],
         content: contentIndex < 0 ? '' : row[contentIndex],
       });
@@ -1295,6 +1414,28 @@ export async function createApp({
     } catch {
       return res.status(500).json({ error: '导入失败，数据未写入。' });
     }
+  }
+
+  app.post('/api/import.csv', requireUser, requireLedger, requireWritableLedger, express.text({ type: ['text/csv', 'text/plain'], limit: '2mb' }), async (req, res) => {
+    if (typeof req.body !== 'string' || req.body.trim() === '') return res.status(400).json({ error: '请选择非空 CSV 文件。' });
+    let rows;
+    try {
+      rows = parseCsv(req.body.replace(/^\uFEFF/, ''));
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+    return importTabularRows(rows, req, res);
+  });
+
+  app.post('/api/import.xlsx', requireUser, requireLedger, requireWritableLedger, express.raw({ type: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/octet-stream'], limit: '4mb' }), async (req, res) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) return res.status(400).json({ error: '请选择非空 Excel (.xlsx) 文件。' });
+    let rows;
+    try {
+      rows = parseXlsx(req.body);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+    return importTabularRows(rows, req, res);
   });
 
   app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在。' }));
