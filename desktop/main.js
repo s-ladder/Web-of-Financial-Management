@@ -141,9 +141,14 @@ async function createMainWindow() {
 
   if (settings.bounds.maximized) mainWindow.maximize();
 
-  mainWindow.once('ready-to-show', () => {
-    mainWindow?.show();
-  });
+  let shown = false;
+  const ensureShown = () => {
+    if (shown || !mainWindow || mainWindow.isDestroyed()) return;
+    shown = true;
+    mainWindow.show();
+  };
+  mainWindow.once('ready-to-show', ensureShown);
+  setTimeout(ensureShown, 700);
 
   const persistBounds = () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;

@@ -1,9 +1,5 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-if (process.platform === 'win32') {
-  document.documentElement.dataset.desktop = 'windows';
-}
-
 contextBridge.exposeInMainWorld('fencunDesktop', {
   platform: process.platform,
   getInfo: () => ipcRenderer.invoke('desktop:get-info'),
@@ -11,3 +7,15 @@ contextBridge.exposeInMainWorld('fencunDesktop', {
   openDataDir: () => ipcRenderer.invoke('desktop:open-data-dir'),
   setTitleBarTheme: (theme) => ipcRenderer.send('desktop:set-titlebar-theme', theme),
 });
+
+function markDesktopDocument() {
+  if (process.platform === 'win32' && document.documentElement) {
+    document.documentElement.dataset.desktop = 'windows';
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', markDesktopDocument, { once: true });
+} else {
+  markDesktopDocument();
+}

@@ -4553,3 +4553,28 @@ html[data-desktop="windows"] ::-webkit-scrollbar-thumb {
 html[data-desktop="windows"] ::-webkit-scrollbar-thumb:hover {
   background-color: var(--text-faint);
 }
+
+.desktop-auth-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  margin-bottom: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.desktop-auth-hint[hidden] {
+  display: none;
+}
+
+.desktop-auth-switch-btn {
+  flex-shrink: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}

@@ -49,12 +49,16 @@ function localDate(date) {
 
 const { Pool } = pg;
 
+function normalizeSqliteParams(params) {
+  return params.map((value) => (typeof value === 'boolean' ? (value ? 1 : 0) : value));
+}
+
 function createSqliteAdapter(connection) {
   const adapter = {
-    get: async (statement, ...params) => connection.prepare(statement).get(...params),
-    all: async (statement, ...params) => connection.prepare(statement).all(...params),
+    get: async (statement, ...params) => connection.prepare(statement).get(...normalizeSqliteParams(params)),
+    all: async (statement, ...params) => connection.prepare(statement).all(...normalizeSqliteParams(params)),
     run: async (statement, ...params) => {
-      const result = connection.prepare(statement).run(...params);
+      const result = connection.prepare(statement).run(...normalizeSqliteParams(params));
       return { changes: Number(result.changes), lastInsertRowid: Number(result.lastInsertRowid) };
     },
     exec: async (statement) => connection.exec(statement),

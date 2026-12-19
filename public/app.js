@@ -2533,19 +2533,59 @@ async function initDesktopBridge() {
   const bridge = window.fencunDesktop;
   const bar = query('#desktop-titlebar');
   if (!bridge || !bar) return;
+  if (bridge.platform === 'win32') {
+    document.documentElement.dataset.desktop = 'windows';
+  }
   bar.hidden = false;
+  let currentMode = 'local';
+  const authHint = query('#desktop-auth-hint');
+  const authHintText = query('#desktop-auth-hint-text');
+  const authHintBtn = query('#desktop-auth-switch');
+
+  const triggerModeSwitch = (nextMode) => {
+    const loader = query('#boot-loader');
+    const loaderText = query('#boot-loader-text');
+    if (loader) {
+      if (loaderText) {
+        loaderText.textContent = nextMode === 'cloud'
+          ? '正在连接云端账本 myfinancial3942.site…'
+          : '正在切换至本地离线账本…';
+      }
+      loader.hidden = false;
+    }
+    bridge.switchMode(nextMode);
+  };
+
   try {
     const info = await bridge.getInfo();
+    currentMode = info.mode === 'cloud' ? 'cloud' : 'local';
     const badge = query('#desktop-mode-badge');
     if (badge) {
-      badge.textContent = info.mode === 'cloud' ? '云端同步 · myfinancial3942.site' : '本地离线';
+      badge.textContent = currentMode === 'cloud' ? '云端同步 · myfinancial3942.site' : '本地离线';
     }
     all('[data-desktop-mode]').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.desktopMode === info.mode);
+      btn.classList.toggle('is-active', btn.dataset.desktopMode === currentMode);
     });
+    if (authHint && authHintText && authHintBtn) {
+      authHint.hidden = false;
+      if (currentMode === 'cloud') {
+        authHintText.textContent = '已连接云端账本（myfinancial3942.site），可使用网页版账号登录';
+        authHintBtn.textContent = '切回本地离线';
+      } else {
+        authHintText.textContent = '当前为本地离线账本（仅存本机，与网页版账号独立）';
+        authHintBtn.textContent = '登录云端账号';
+      }
+      authHintBtn.addEventListener('click', () => {
+        triggerModeSwitch(currentMode === 'cloud' ? 'local' : 'cloud');
+      });
+    }
   } catch { /* ignore */ }
   all('[data-desktop-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => bridge.switchMode(btn.dataset.desktopMode));
+    btn.addEventListener('click', () => {
+      if (btn.dataset.desktopMode !== currentMode) {
+        triggerModeSwitch(btn.dataset.desktopMode);
+      }
+    });
   });
   query('#desktop-data-dir')?.addEventListener('click', () => bridge.openDataDir());
 }
