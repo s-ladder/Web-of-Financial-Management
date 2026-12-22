@@ -555,6 +555,90 @@
                 </section>
               </div>
 
+              <section id="patterns-section" class="patterns-section" aria-labelledby="patterns-title">
+                <div class="patterns-section-header">
+                  <div>
+                    <h2 id="patterns-title">消费规律与生活习惯</h2>
+                    <p class="panel-sub" id="patterns-window-caption">基于最近 90 天流水统计周节律、作息时段与高频生活场景</p>
+                  </div>
+                </div>
+
+                <div class="pattern-kpi-grid" aria-label="生活习惯特征指标">
+                  <article class="insight-card" data-pattern-metric="rhythm">
+                    <span class="insight-label">每周消费节律</span>
+                    <strong id="pattern-rhythm-value" class="insight-value">—</strong>
+                    <span id="pattern-rhythm-note" class="insight-note">工作日与周末对比</span>
+                  </article>
+                  <article class="insight-card" data-pattern-metric="period">
+                    <span class="insight-label">高频活跃时段</span>
+                    <strong id="pattern-period-value" class="insight-value">—</strong>
+                    <span id="pattern-period-note" class="insight-note">按具体消费时间统计</span>
+                  </article>
+                  <article class="insight-card" data-pattern-metric="location">
+                    <span class="insight-label">常驻场景 / 习惯</span>
+                    <strong id="pattern-location-value" class="insight-value">—</strong>
+                    <span id="pattern-location-note" class="insight-note">高频地点与重复消费</span>
+                  </article>
+                  <article class="insight-card" data-pattern-metric="ticket">
+                    <span class="insight-label">单笔均额与结构</span>
+                    <strong id="pattern-ticket-value" class="insight-value">—</strong>
+                    <span id="pattern-ticket-note" class="insight-note">中位数与小额占比</span>
+                  </article>
+                </div>
+
+                <div class="pattern-grid">
+                  <section class="panel" aria-labelledby="pattern-weekday-title">
+                    <div class="panel-heading">
+                      <div>
+                        <h3 id="pattern-weekday-title">星期消费节律</h3>
+                        <span id="pattern-weekday-summary" class="panel-sub">周一至周日支出分布</span>
+                      </div>
+                    </div>
+                    <div id="pattern-weekday-chart" class="pattern-weekday-chart">
+                      <p class="chart-empty">规律数据正在加载</p>
+                    </div>
+                  </section>
+
+                  <section class="panel" aria-labelledby="pattern-period-title">
+                    <div class="panel-heading">
+                      <div>
+                        <h3 id="pattern-period-title">作息与消费时段</h3>
+                        <span id="pattern-period-summary" class="panel-sub">清晨、上午、午后、傍晚与夜间占比</span>
+                      </div>
+                    </div>
+                    <div id="pattern-period-chart" class="pattern-period-chart">
+                      <p class="chart-empty">时段分布正在加载</p>
+                    </div>
+                  </section>
+                </div>
+
+                <div class="pattern-grid">
+                  <section class="panel" aria-labelledby="pattern-habits-title">
+                    <div class="panel-heading">
+                      <div>
+                        <h3 id="pattern-habits-title">常去地点与周期性习惯</h3>
+                        <span class="panel-sub">统计高频地点及跨天重复消费项目</span>
+                      </div>
+                    </div>
+                    <div id="pattern-habits-list" class="pattern-habits-list">
+                      <p class="chart-empty">习惯指纹正在分析</p>
+                    </div>
+                  </section>
+
+                  <section class="panel" aria-labelledby="pattern-insights-title">
+                    <div class="panel-heading">
+                      <div>
+                        <h3 id="pattern-insights-title">个人生活习惯洞察</h3>
+                        <span class="panel-sub">完全基于已录入流水自动归纳</span>
+                      </div>
+                    </div>
+                    <div id="pattern-insights-list" class="pattern-insights-list">
+                      <p class="chart-empty">洞察正在生成</p>
+                    </div>
+                  </section>
+                </div>
+              </section>
+
               <p class="analysis-disclaimer">以上指标均基于当前账本已录入的流水计算，不包含预算或预测。</p>
             </section>
 

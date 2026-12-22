@@ -419,10 +419,10 @@ function clearWorkspaceData() {
   query('#budget-progress-small').style.width = '0%';
   query('#budget-caption-small').textContent = '记录收入后显示收支比例';
   query('#nav-count').textContent = '0';
-  for (const selector of ['#trend-chart', '#category-list', '#recent-list', '#daily-analysis-chart', '#month-comparison', '#analysis-category-list', '#largest-expense']) {
+  for (const selector of ['#trend-chart', '#category-list', '#recent-list', '#daily-analysis-chart', '#month-comparison', '#analysis-category-list', '#largest-expense', '#pattern-weekday-chart', '#pattern-period-chart', '#pattern-habits-list', '#pattern-insights-list']) {
     query(selector).replaceChildren();
   }
-  for (const selector of ['#analysis-change-value', '#analysis-average-value', '#analysis-saving-value', '#analysis-days-value']) {
+  for (const selector of ['#analysis-change-value', '#analysis-average-value', '#analysis-saving-value', '#analysis-days-value', '#pattern-rhythm-value', '#pattern-period-value', '#pattern-location-value', '#pattern-ticket-value']) {
     query(selector).textContent = '—';
   }
   for (const selector of ['#analysis-change-note', '#analysis-average-note', '#analysis-saving-note', '#analysis-days-note', '#analysis-day-caption']) {
@@ -557,8 +557,9 @@ async function refreshOverview() {
   setTopbarLoading(true);
   if (!state.dashboard) showWorkspaceSkeletons();
   try {
-    const [dashboard] = await Promise.all([
+    const [dashboard, patterns] = await Promise.all([
       api(scoped(`/api/dashboard?month=${encodeURIComponent(state.month)}`)),
+      api(scoped(`/api/patterns?month=${encodeURIComponent(state.month)}`)),
       loadRecords(),
       refreshLedgerComments(),
     ]);
@@ -579,6 +580,7 @@ async function refreshOverview() {
     renderRecent(dashboard.recent);
     renderBudget(dashboard.summary.expenses, dashboard.summary.income);
     renderAnalytics(dashboard);
+    renderPatterns(patterns);
   } catch (error) {
     if (error.message === '请先登录。') showAuth();
     else if (state.ledgerScope === 'member' && /无权|不在|过期|不存在/.test(error.message)) {
@@ -826,6 +828,209 @@ function renderAnalytics(dashboard) {
   renderMonthComparison(summary, previousSummary, dashboard.previousMonth);
   renderAnalyticsCategories(categories, summary.expenses);
   renderLargestExpense(largestExpense);
+}
+
+function renderPatterns(patterns) {
+  if (!patterns) return;
+  const { window: win, weekdayRhythm, timePeriods, topLocations, recurringItems, ticketProfile, insights } = patterns;
+  query('#patterns-window-caption').textContent = `${win.startDate} 至 ${win.endDate}（共 ${win.expenseCount} 笔支出 · 活跃 ${win.activeDays} 天）`;
+
+  query('#pattern-rhythm-value').textContent = weekdayRhythm.rhythmLabel;
+  query('#pattern-rhythm-note').textContent = win.expenseCount
+    ? `工作日日均 ${money(weekdayRhythm.weekdayDailyAvg)} · 周末日均 ${money(weekdayRhythm.weekendDailyAvg)}`
+    : '工作日与周末对比';
+
+  if (timePeriods.timedCount > 0 && timePeriods.topPeriod) {
+    query('#pattern-period-value').textContent = timePeriods.topPeriod.label;
+    query('#pattern-period-note').textContent = `${timePeriods.topPeriod.rangeLabel} · 占 ${timePeriods.topPeriod.share}%`;
+  } else {
+    query('#pattern-period-value').textContent = '待补充时间';
+    query('#pattern-period-note').textContent = '记账时填写时间即可识别作息';
+  }
+
+  if (topLocations.length > 0) {
+    query('#pattern-location-value').textContent = topLocations[0].location;
+    query('#pattern-location-note').textContent = `出现 ${topLocations[0].count} 次 · 占总消费 ${topLocations[0].share}%`;
+  } else if (recurringItems.length > 0) {
+    query('#pattern-location-value').textContent = recurringItems[0].name;
+    query('#pattern-location-note').textContent = `复购 ${recurringItems[0].count} 次 · 均价 ${money(recurringItems[0].avgAmount)}`;
+  } else {
+    query('#pattern-location-value').textContent = '暂无常驻';
+    query('#pattern-location-note').textContent = '补充地点或项目后识别习惯';
+  }
+
+  if (win.expenseCount > 0) {
+    query('#pattern-ticket-value').textContent = money(ticketProfile.avgAmount);
+    query('#pattern-ticket-note').textContent = `中位 ${money(ticketProfile.medianAmount)} · ≤¥20 小额占 ${ticketProfile.smallShare}%`;
+  } else {
+    query('#pattern-ticket-value').textContent = '—';
+    query('#pattern-ticket-note').textContent = '中位数与小额占比';
+  }
+
+  // 1. Weekday vertical bars
+  const weekdayRoot = query('#pattern-weekday-chart');
+  weekdayRoot.replaceChildren();
+  query('#pattern-weekday-summary').textContent = weekdayRhythm.peakWeekday
+    ? `峰值在${weekdayRhythm.peakWeekday.label}（${money(weekdayRhythm.peakWeekday.amount)}）`
+    : '周一至周日支出分布';
+  if (!win.expenseCount) {
+    const empty = document.createElement('p');
+    empty.className = 'chart-empty';
+    empty.textContent = '近 90 天暂无支出，记录后展示每周消费节律';
+    weekdayRoot.append(empty);
+  } else {
+    const maxWeekdayAmount = Math.max(1, ...weekdayRhythm.series.map((d) => d.amount));
+    const barsWrap = document.createElement('div');
+    barsWrap.className = 'weekday-bars';
+    for (const day of weekdayRhythm.series) {
+      const col = document.createElement('div');
+      col.className = `weekday-col${day.isWeekend ? ' is-weekend' : ''}`;
+      col.title = `${day.label} · ${money(day.amount)}（${day.count} 笔 · 占 ${day.share}%）`;
+
+      const amountTop = document.createElement('span');
+      amountTop.className = 'weekday-amount';
+      amountTop.textContent = day.amount > 0 ? shortMoney(day.amount) : '0';
+
+      const track = document.createElement('div');
+      track.className = 'weekday-track';
+      const fill = document.createElement('div');
+      fill.className = 'weekday-fill';
+      fill.style.height = day.amount > 0 ? `${Math.max(8, Math.round(day.amount / maxWeekdayAmount * 100))}%` : '2%';
+      track.append(fill);
+
+      const label = document.createElement('span');
+      label.className = 'weekday-label';
+      label.textContent = day.label;
+
+      const countSub = document.createElement('span');
+      countSub.className = 'weekday-count';
+      countSub.textContent = `${day.count}笔`;
+
+      col.append(amountTop, track, label, countSub);
+      barsWrap.append(col);
+    }
+    weekdayRoot.append(barsWrap);
+  }
+
+  // 2. Time-of-day lifestyle horizontal bars
+  const periodRoot = query('#pattern-period-chart');
+  periodRoot.replaceChildren();
+  query('#pattern-period-summary').textContent = timePeriods.timedCount > 0
+    ? `基于 ${timePeriods.timedCount} 笔含时间的消费记录`
+    : '填写入账“时间”字段即可生成作息画像';
+  if (!timePeriods.timedCount) {
+    const empty = document.createElement('p');
+    empty.className = 'chart-empty';
+    empty.textContent = '近 90 天记录未包含具体时间，填写具体时间后可分析早起/夜间消费作息';
+    periodRoot.append(empty);
+  } else {
+    const list = document.createElement('div');
+    list.className = 'period-bars';
+    for (const bucket of timePeriods.buckets) {
+      const row = document.createElement('div');
+      row.className = 'period-row';
+
+      const head = document.createElement('div');
+      head.className = 'period-row-head';
+      const title = document.createElement('span');
+      title.className = 'period-label';
+      title.textContent = `${bucket.label} · ${bucket.rangeLabel}`;
+      const meta = document.createElement('strong');
+      meta.className = 'period-meta';
+      meta.textContent = `${bucket.count} 笔 (${bucket.share}%) · ${money(bucket.amount)}`;
+      head.append(title, meta);
+
+      const track = document.createElement('div');
+      track.className = 'period-track';
+      const fill = document.createElement('div');
+      fill.className = `period-fill period-${bucket.key}`;
+      fill.style.width = `${Math.max(bucket.count > 0 ? 4 : 0, bucket.share)}%`;
+      track.append(fill);
+
+      row.append(head, track);
+      list.append(row);
+    }
+    periodRoot.append(list);
+  }
+
+  // 3. Locations & recurring items
+  const habitsRoot = query('#pattern-habits-list');
+  habitsRoot.replaceChildren();
+  if (!topLocations.length && !recurringItems.length) {
+    const empty = document.createElement('p');
+    empty.className = 'chart-empty';
+    empty.textContent = '暂无足够重复场景，继续记账并填写地点/项目即可发现规律';
+    habitsRoot.append(empty);
+  } else {
+    if (topLocations.length) {
+      const locTitle = document.createElement('div');
+      locTitle.className = 'habit-subhead';
+      locTitle.textContent = '常去地点';
+      const chipWrap = document.createElement('div');
+      chipWrap.className = 'habit-chip-list';
+      for (const item of topLocations) {
+        const chip = document.createElement('span');
+        chip.className = 'habit-chip';
+        chip.textContent = `${item.location} · ${item.count}次 (${money(item.amount)})`;
+        chipWrap.append(chip);
+      }
+      habitsRoot.append(locTitle, chipWrap);
+    }
+    if (recurringItems.length) {
+      const recTitle = document.createElement('div');
+      recTitle.className = 'habit-subhead';
+      recTitle.textContent = '周期性重复消费（跨天出现 ≥ 2 次）';
+      const recList = document.createElement('ul');
+      recList.className = 'recurring-list';
+      for (const item of recurringItems) {
+        const li = document.createElement('li');
+        li.className = 'recurring-item';
+        const left = document.createElement('div');
+        left.className = 'recurring-main';
+        const name = document.createElement('strong');
+        name.textContent = item.name;
+        const sub = document.createElement('span');
+        sub.textContent = `${item.category} · ${item.count} 次（跨 ${item.distinctDays} 天${item.avgIntervalDays ? ` · 约每 ${item.avgIntervalDays} 天一次` : ''}）`;
+        left.append(name, sub);
+
+        const right = document.createElement('div');
+        right.className = 'recurring-amount';
+        const avg = document.createElement('strong');
+        avg.textContent = `均 ${money(item.avgAmount)}`;
+        const total = document.createElement('span');
+        total.textContent = `共 ${money(item.totalAmount)}`;
+        right.append(avg, total);
+
+        li.append(left, right);
+        recList.append(li);
+      }
+      habitsRoot.append(recTitle, recList);
+    }
+  }
+
+  // 4. Narrative habit insights
+  const insightsRoot = query('#pattern-insights-list');
+  insightsRoot.replaceChildren();
+  for (const item of insights) {
+    const card = document.createElement('article');
+    card.className = 'habit-insight-item';
+    card.dataset.tone = item.tone || 'neutral';
+
+    const tag = document.createElement('span');
+    tag.className = 'habit-insight-tag';
+    tag.textContent = item.tag;
+
+    const body = document.createElement('div');
+    body.className = 'habit-insight-body';
+    const title = document.createElement('strong');
+    title.textContent = item.title;
+    const desc = document.createElement('p');
+    desc.textContent = item.detail;
+    body.append(title, desc);
+
+    card.append(tag, body);
+    insightsRoot.append(card);
+  }
 }
 
 function renderDailyAnalysis(days) {
@@ -1208,8 +1413,8 @@ function syncEntryCategoryChips(selectedValue) {
   });
 }
 
-function fillEntryCategories(kind, selected = '') {
-  const select = query('[name="category"]');
+function fillEntryCategories(kind, selected = '', form = query('#entry-form')) {
+  const select = query('[name="category"]', form);
   select.replaceChildren();
   const categories = [...(state.categories[kind] ?? options[kind])];
   if (selected && !categories.includes(selected)) categories.push(selected);
@@ -1234,15 +1439,15 @@ function fillEntryCategories(kind, selected = '') {
   });
 }
 
-function setEntryKind(kind, selected = '') {
+function setEntryKind(kind, selected = '', form = query('#entry-form')) {
   state.kind = kind;
-  all('.entry-type').forEach((button) => {
-    const selected = button.dataset.kind === kind;
-    button.classList.toggle('is-active', selected);
-    button.setAttribute('aria-selected', String(selected));
-    button.tabIndex = selected ? 0 : -1;
+  all('.entry-type', form).forEach((button) => {
+    const active = button.dataset.kind === kind;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-selected', String(active));
+    button.tabIndex = active ? 0 : -1;
   });
-  fillEntryCategories(kind, selected);
+  fillEntryCategories(kind, selected, form);
 }
 
 function openEntry(item = null) {
@@ -1250,18 +1455,21 @@ function openEntry(item = null) {
   const form = query('#entry-form');
   form.reset();
   clearFormErrors(form, 'data-entry-error');
-  setEntryKind(item?.kind ?? 'expense', item?.category ?? '');
+  setEntryKind(item?.kind ?? 'expense', item?.category ?? '', form);
   query('#entry-title').textContent = item ? '编辑记录' : '记一笔';
   query('span', query('#entry-submit')).textContent = item ? '保存修改' : '保存记录';
-  query('[name="amount"]').value = item ? (item.amount / 100).toFixed(2) : '';
+  query('[name="amount"]', form).value = item ? (item.amount / 100).toFixed(2) : '';
   const initialCategory = item?.category ?? state.categories[state.kind][0];
-  query('[name="category"]').value = initialCategory;
+  query('[name="category"]', form).value = initialCategory;
   syncEntryCategoryChips(initialCategory);
-  query('[name="occurredOn"]').value = item?.occurredOn ?? today();
-  query('[name="detailTime"]').value = item?.detailTime ?? '';
-  query('[name="location"]').value = item?.location ?? (!item && state.profileType === 'student' ? '学校' : '');
-  query('[name="content"]').value = item?.content ?? '';
-  query('[name="project"]').value = item?.project ?? item?.note ?? '';
+  const occurredInput = query('[name="occurredOn"]', form);
+  const maxDate = today();
+  occurredInput.max = maxDate;
+  occurredInput.value = item?.occurredOn ?? maxDate;
+  query('[name="detailTime"]', form).value = item?.detailTime ?? '';
+  query('[name="location"]', form).value = item?.location ?? (!item && state.profileType === 'student' ? '学校' : '');
+  query('[name="content"]', form).value = item?.content ?? '';
+  query('[name="project"]', form).value = item?.project ?? item?.note ?? '';
   errorMessage(query('#entry-error'));
   openModalDialog(query('#entry-dialog'), '[name="amount"]');
 }
@@ -1277,6 +1485,9 @@ function validateEntryForm(form) {
   const occurredOn = query('[name="occurredOn"]', form).value;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(occurredOn)) {
     setFieldError(form, '[data-entry-error="occurredOn"]', 'occurredOn', '请选择有效日期');
+    valid = false;
+  } else if (occurredOn > today()) {
+    setFieldError(form, '[data-entry-error="occurredOn"]', 'occurredOn', '日期不能晚于今天');
     valid = false;
   }
   return valid;

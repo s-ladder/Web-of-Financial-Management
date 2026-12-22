@@ -1056,3 +1056,101 @@ test('onboarding persistence, member comments, weekly trend, range export, secur
   assert.equal(r2.response.status, 401);
   assert.equal(r1.payload.error, r2.payload.error);
 });
+
+test('future dates are rejected, dashboard recent preserves content, and patterns summarize lifestyle habits', async (t) => {
+  const server = await launch(t);
+  const cookie = await register(server, '规律测试', 'pattern-user@example.com');
+
+  const futureCreate = await server.request('/api/transactions', {
+    method: 'POST',
+    cookie,
+    body: { kind: 'expense', amount: 25, category: '餐饮', occurredOn: '2026-12-31', content: '未来消费' },
+  });
+  assert.equal(futureCreate.response.status, 400);
+  assert.match(futureCreate.payload.error, /不能晚于今天/);
+
+  const futureCsv = await server.request('/api/import.csv', {
+    method: 'POST',
+    cookie,
+    headers: { 'Content-Type': 'text/csv; charset=utf-8' },
+    body: 'date,type,category,amount,note\r\n2099-01-01,expense,餐饮,10.00,未来账单\r\n',
+  });
+  assert.equal(futureCsv.response.status, 400);
+  assert.match(futureCsv.payload.error, /不能晚于今天/);
+
+  const now = new Date();
+  const daysAgo = (n) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() - n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  const todayStr = daysAgo(0);
+  const created = await server.request('/api/transactions', {
+    method: 'POST',
+    cookie,
+    body: {
+      kind: 'expense',
+      amount: 18,
+      category: '餐饮',
+      project: '早餐',
+      content: '豆浆油条',
+      location: '学校食堂',
+      detailTime: '07:45:00',
+      occurredOn: todayStr,
+    },
+  });
+  assert.equal(created.response.status, 201);
+
+  const dash = await server.request(`/api/dashboard?month=${todayStr.slice(0, 7)}`, { cookie });
+  assert.equal(dash.response.status, 200);
+  assert.equal(dash.payload.recent[0].content, '豆浆油条');
+  assert.equal(dash.payload.recent[0].location, '学校食堂');
+
+  const futureUpdate = await server.request(`/api/transactions/${created.payload.id}`, {
+    method: 'PUT',
+    cookie,
+    body: { kind: 'expense', amount: 18, category: '餐饮', occurredOn: '2026-12-31' },
+  });
+  assert.equal(futureUpdate.response.status, 400);
+
+  await server.request('/api/transactions', {
+    method: 'POST',
+    cookie,
+    body: {
+      kind: 'expense',
+      amount: 16,
+      category: '餐饮',
+      project: '早餐',
+      content: '肉包鸡蛋',
+      location: '学校食堂',
+      detailTime: '07:50:00',
+      occurredOn: daysAgo(2),
+    },
+  });
+  await server.request('/api/transactions', {
+    method: 'POST',
+    cookie,
+    body: {
+      kind: 'expense',
+      amount: 55,
+      category: '餐饮',
+      project: '夜宵',
+      content: '烧烤',
+      location: '商业街',
+      detailTime: '22:15:00',
+      occurredOn: daysAgo(1),
+    },
+  });
+
+  const patterns = await server.request(`/api/patterns?month=${todayStr.slice(0, 7)}`, { cookie });
+  assert.equal(patterns.response.status, 200);
+  assert.equal(patterns.payload.window.expenseCount, 3);
+  assert.equal(patterns.payload.timePeriods.timedCount, 3);
+  assert.equal(patterns.payload.timePeriods.topPeriod.key, 'morning');
+  assert.equal(patterns.payload.topLocations[0].location, '学校食堂');
+  assert.equal(patterns.payload.topLocations[0].count, 2);
+  assert.equal(patterns.payload.recurringItems[0].name, '早餐');
+  assert.equal(patterns.payload.recurringItems[0].count, 2);
+  assert.ok(patterns.payload.insights.length >= 3);
+});

@@ -4578,3 +4578,263 @@ html[data-desktop="windows"] ::-webkit-scrollbar-thumb:hover {
   font-weight: 600;
   white-space: nowrap;
 }
+
+/* Spending Pattern & Lifestyle Analysis */
+.patterns-section {
+  display: grid;
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.patterns-section-header h2 {
+  margin: 0 0 2px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pattern-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pattern-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.weekday-bars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+  padding-top: 8px;
+}
+
+.weekday-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.weekday-amount,
+.weekday-count {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.weekday-track {
+  width: 100%;
+  max-width: 34px;
+  height: 112px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  padding: 3px;
+}
+
+.weekday-fill {
+  width: 100%;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: var(--brand);
+  transition: height 280ms ease;
+}
+
+.weekday-col.is-weekend .weekday-fill {
+  background: var(--amber);
+}
+
+.weekday-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.period-bars {
+  display: grid;
+  gap: 11px;
+}
+
+.period-row {
+  display: grid;
+  gap: 5px;
+}
+
+.period-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.period-label {
+  color: var(--text-secondary);
+}
+
+.period-meta {
+  font-size: 12px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.period-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.period-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--brand);
+  transition: width 300ms ease;
+}
+
+.period-fill.period-night {
+  background: var(--expense);
+}
+
+.period-fill.period-evening {
+  background: var(--amber);
+}
+
+.habit-subhead {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin: 4px 0 8px;
+}
+
+.habit-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.habit-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.recurring-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.recurring-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.recurring-main,
+.recurring-amount {
+  display: grid;
+  gap: 2px;
+}
+
+.recurring-main strong {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.recurring-main span,
+.recurring-amount span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.recurring-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.recurring-amount strong {
+  font-size: 13px;
+  color: var(--expense);
+}
+
+.pattern-insights-list {
+  display: grid;
+  gap: 10px;
+}
+
+.habit-insight-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.habit-insight-tag {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+}
+
+.habit-insight-item[data-tone="warn"] .habit-insight-tag {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.habit-insight-item[data-tone="positive"] .habit-insight-tag {
+  background: var(--income-soft);
+  color: var(--income);
+}
+
+.habit-insight-body {
+  display: grid;
+  gap: 3px;
+}
+
+.habit-insight-body strong {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.habit-insight-body p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 900px) {
+  .pattern-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pattern-grid {
+    grid-template-columns: 1fr;
+  }
+}

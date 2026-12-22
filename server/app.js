@@ -66,6 +66,318 @@ function weeklyRanges(anchorDateStr) {
   });
 }
 
+function formatCentsYuan(cents) {
+  return `¥${(Number(cents || 0) / 100).toFixed(2)}`;
+}
+
+function analyzePatterns(rows, { startDate, endDate, windowDays }) {
+  const expenseRows = rows.filter((row) => row.kind === 'expense');
+  const incomeRows = rows.filter((row) => row.kind === 'income');
+  const totalExpense = expenseRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+  const totalIncome = incomeRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+  const activeDates = new Set(expenseRows.map((row) => row.occurredOn));
+
+  // 1. Weekday rhythm (Mon..Sun, order index 1..6, 0)
+  const weekdayOrder = [
+    { utcDay: 1, label: '周一', shortLabel: '一', isWeekend: false },
+    { utcDay: 2, label: '周二', shortLabel: '二', isWeekend: false },
+    { utcDay: 3, label: '周三', shortLabel: '三', isWeekend: false },
+    { utcDay: 4, label: '周四', shortLabel: '四', isWeekend: false },
+    { utcDay: 5, label: '周五', shortLabel: '五', isWeekend: false },
+    { utcDay: 6, label: '周六', shortLabel: '六', isWeekend: true },
+    { utcDay: 0, label: '周日', shortLabel: '日', isWeekend: true },
+  ];
+  const weekdayBuckets = new Map(weekdayOrder.map((meta) => [meta.utcDay, { ...meta, amount: 0, count: 0, dates: new Set() }]));
+  for (const row of expenseRows) {
+    const utcDay = new Date(`${row.occurredOn}T00:00:00Z`).getUTCDay();
+    const bucket = weekdayBuckets.get(utcDay);
+    if (!bucket) continue;
+    bucket.amount += Number(row.amount || 0);
+    bucket.count += 1;
+    bucket.dates.add(row.occurredOn);
+  }
+  const weekdaySeries = weekdayOrder.map((meta) => {
+    const bucket = weekdayBuckets.get(meta.utcDay);
+    return {
+      utcDay: meta.utcDay,
+      label: meta.label,
+      shortLabel: meta.shortLabel,
+      isWeekend: meta.isWeekend,
+      amount: bucket.amount,
+      count: bucket.count,
+      activeDays: bucket.dates.size,
+      share: totalExpense > 0 ? Number((bucket.amount / totalExpense * 100).toFixed(1)) : 0,
+    };
+  });
+  const weekdayRows = weekdaySeries.filter((d) => !d.isWeekend);
+  const weekendRows = weekdaySeries.filter((d) => d.isWeekend);
+  const weekdayAmount = weekdayRows.reduce((s, d) => s + d.amount, 0);
+  const weekendAmount = weekendRows.reduce((s, d) => s + d.amount, 0);
+  const weekdayActive = weekdayRows.reduce((s, d) => s + d.activeDays, 0);
+  const weekendActive = weekendRows.reduce((s, d) => s + d.activeDays, 0);
+  // Daily intensity across the 90-day calendar (approx 5:2 weekday vs weekend slots)
+  const totalWeeks = Math.max(1, windowDays / 7);
+  const weekdayCalendarAvg = Math.round(weekdayAmount / (totalWeeks * 5));
+  const weekendCalendarAvg = Math.round(weekendAmount / (totalWeeks * 2));
+  let rhythmLabel = '暂无数据';
+  let rhythmPreference = 'none';
+  if (expenseRows.length > 0) {
+    if (weekendCalendarAvg > weekdayCalendarAvg * 1.2) {
+      rhythmPreference = 'weekend';
+      rhythmLabel = '周末更活跃';
+    } else if (weekdayCalendarAvg > weekendCalendarAvg * 1.2) {
+      rhythmPreference = 'weekday';
+      rhythmLabel = '工作日更集中';
+    } else {
+      rhythmPreference = 'balanced';
+      rhythmLabel = '全周均衡';
+    }
+  }
+  const peakWeekday = expenseRows.length > 0
+    ? [...weekdaySeries].sort((a, b) => b.amount - a.amount || b.count - a.count)[0]
+    : null;
+
+  // 2. Time-of-day lifestyle buckets from detailTime
+  const periodDefs = [
+    { key: 'morning', label: '清晨早起', rangeLabel: '05:00–08:59' },
+    { key: 'forenoon', label: '上午时段', rangeLabel: '09:00–11:59' },
+    { key: 'afternoon', label: '午间午后', rangeLabel: '12:00–16:59' },
+    { key: 'evening', label: '傍晚晚间', rangeLabel: '17:00–20:59' },
+    { key: 'night', label: '夜间休息', rangeLabel: '21:00–04:59' },
+  ];
+  const periodMap = new Map(periodDefs.map((p) => [p.key, { ...p, count: 0, amount: 0 }]));
+  let timedCount = 0;
+  for (const row of expenseRows) {
+    const timeText = typeof row.detailTime === 'string' ? row.detailTime.trim() : '';
+    const match = /^(\d{2}):\d{2}/.exec(timeText);
+    if (!match) continue;
+    timedCount += 1;
+    const hour = Number(match[1]);
+    let key = 'night';
+    if (hour >= 5 && hour <= 8) key = 'morning';
+    else if (hour >= 9 && hour <= 11) key = 'forenoon';
+    else if (hour >= 12 && hour <= 16) key = 'afternoon';
+    else if (hour >= 17 && hour <= 20) key = 'evening';
+    const target = periodMap.get(key);
+    target.count += 1;
+    target.amount += Number(row.amount || 0);
+  }
+  const timeBuckets = periodDefs.map((p) => {
+    const item = periodMap.get(p.key);
+    return {
+      key: item.key,
+      label: item.label,
+      rangeLabel: item.rangeLabel,
+      count: item.count,
+      amount: item.amount,
+      share: timedCount > 0 ? Number((item.count / timedCount * 100).toFixed(1)) : 0,
+    };
+  });
+  const topPeriod = timedCount > 0
+    ? [...timeBuckets].sort((a, b) => b.count - a.count || b.amount - a.amount)[0]
+    : null;
+
+  // 3. Top locations
+  const locationMap = new Map();
+  for (const row of expenseRows) {
+    const loc = typeof row.location === 'string' ? row.location.trim() : '';
+    if (!loc) continue;
+    const prev = locationMap.get(loc) || { location: loc, count: 0, amount: 0 };
+    prev.count += 1;
+    prev.amount += Number(row.amount || 0);
+    locationMap.set(loc, prev);
+  }
+  const topLocations = [...locationMap.values()]
+    .sort((a, b) => b.count - a.count || b.amount - a.amount)
+    .slice(0, 5)
+    .map((item) => ({
+      ...item,
+      share: expenseRows.length > 0 ? Number((item.count / expenseRows.length * 100).toFixed(1)) : 0,
+    }));
+
+  // 4. Recurring lifestyle habits (same project/content/category across >= 2 distinct dates)
+  const habitMap = new Map();
+  for (const row of expenseRows) {
+    const label = String(row.project || row.content || row.category || '').trim();
+    if (!label) continue;
+    const key = `${row.category}::${label.toLowerCase()}`;
+    const entry = habitMap.get(key) || {
+      name: label,
+      category: row.category,
+      count: 0,
+      totalAmount: 0,
+      dates: [],
+    };
+    entry.count += 1;
+    entry.totalAmount += Number(row.amount || 0);
+    entry.dates.push(row.occurredOn);
+    habitMap.set(key, entry);
+  }
+  const recurringItems = [...habitMap.values()]
+    .map((entry) => {
+      const uniqueDates = [...new Set(entry.dates)].sort();
+      let avgIntervalDays = null;
+      if (uniqueDates.length >= 2) {
+        const firstMs = new Date(`${uniqueDates[0]}T00:00:00Z`).valueOf();
+        const lastMs = new Date(`${uniqueDates[uniqueDates.length - 1]}T00:00:00Z`).valueOf();
+        const spanDays = Math.max(1, Math.round((lastMs - firstMs) / 86_400_000));
+        avgIntervalDays = Number((spanDays / (uniqueDates.length - 1)).toFixed(1));
+      }
+      return {
+        name: entry.name,
+        category: entry.category,
+        count: entry.count,
+        distinctDays: uniqueDates.length,
+        avgAmount: Math.round(entry.totalAmount / entry.count),
+        totalAmount: entry.totalAmount,
+        avgIntervalDays,
+      };
+    })
+    .filter((item) => item.count >= 2 && item.distinctDays >= 2)
+    .sort((a, b) => b.count - a.count || b.totalAmount - a.totalAmount)
+    .slice(0, 5);
+
+  // 5. Ticket size distribution
+  const sortedAmounts = expenseRows.map((row) => Number(row.amount || 0)).sort((a, b) => a - b);
+  const avgAmount = expenseRows.length > 0 ? Math.round(totalExpense / expenseRows.length) : 0;
+  const medianAmount = sortedAmounts.length > 0
+    ? sortedAmounts[Math.floor(sortedAmounts.length / 2)]
+    : 0;
+  const smallCount = expenseRows.filter((row) => Number(row.amount || 0) <= 2000).length;
+  const mediumCount = expenseRows.filter((row) => {
+    const a = Number(row.amount || 0);
+    return a > 2000 && a <= 10000;
+  }).length;
+  const largeCount = expenseRows.filter((row) => Number(row.amount || 0) > 10000).length;
+  const smallShare = expenseRows.length > 0 ? Number((smallCount / expenseRows.length * 100).toFixed(1)) : 0;
+
+  // 6. Data-grounded lifestyle insights
+  const insights = [];
+  if (expenseRows.length === 0) {
+    insights.push({
+      tag: '起步记录',
+      title: '最近 90 天暂无支出流水',
+      detail: '连续记账 3 天以上并补充时间、地点和项目后，系统会自动分析你的周节律、作息时段与常去场景习惯。',
+      tone: 'neutral',
+    });
+  } else {
+    if (rhythmPreference === 'weekend') {
+      insights.push({
+        tag: '周节律',
+        title: `周末支出强度高于工作日（日均 ${formatCentsYuan(weekendCalendarAvg)}）`,
+        detail: `${peakWeekday.label}消费最集中，占近 90 天总支出的 ${peakWeekday.share}%，偏社交或休闲放松节奏。`,
+        tone: 'warn',
+      });
+    } else if (rhythmPreference === 'weekday') {
+      insights.push({
+        tag: '周节律',
+        title: `工作日支出更稳定（日均 ${formatCentsYuan(weekdayCalendarAvg)}）`,
+        detail: `工作日共消费 ${weekdayAmount > 0 ? Math.round(weekdayAmount / totalExpense * 100) : 0}% 的支出，${peakWeekday.label}通常开支最多。`,
+        tone: 'accent',
+      });
+    } else if (peakWeekday) {
+      insights.push({
+        tag: '周节律',
+        title: '工作日与周末消费节奏整体均衡',
+        detail: `周一至周日支出分布较为平稳，其中${peakWeekday.label}相对较高（${formatCentsYuan(peakWeekday.amount)}）。`,
+        tone: 'positive',
+      });
+    }
+
+    if (timedCount >= 3 && topPeriod) {
+      const nightBucket = timeBuckets.find((b) => b.key === 'night');
+      const morningBucket = timeBuckets.find((b) => b.key === 'morning');
+      let routineDetail = `共 ${timedCount} 笔记录包含具体时间，其中 ${topPeriod.label}（${topPeriod.rangeLabel}）占 ${topPeriod.share}%。`;
+      if (nightBucket && nightBucket.share >= 20) {
+        routineDetail += ` 21:00 后夜间消费占比 ${nightBucket.share}%，可留意夜宵或夜间冲动消费。`;
+      } else if (morningBucket && morningBucket.share >= 20) {
+        routineDetail += ` 清晨时段占比 ${morningBucket.share}%，早间生活规律明显。`;
+      }
+      insights.push({
+        tag: '作息时段',
+        title: `消费高峰集中在${topPeriod.label}`,
+        detail: routineDetail,
+        tone: nightBucket && nightBucket.share >= 25 ? 'warn' : 'accent',
+      });
+    } else {
+      insights.push({
+        tag: '作息时段',
+        title: '时间维度样本较少',
+        detail: `近 90 天仅 ${timedCount} 笔填写了具体时间，记账或导入时带入“时间”字段即可自动识别早起/夜间作息规律。`,
+        tone: 'neutral',
+      });
+    }
+
+    if (recurringItems.length > 0) {
+      const topHabit = recurringItems[0];
+      insights.push({
+        tag: '复购习惯',
+        title: `「${topHabit.name}」是最稳定的日常消费习惯`,
+        detail: `近 90 天共出现 ${topHabit.count} 次（跨 ${topHabit.distinctDays} 天），单次均价 ${formatCentsYuan(topHabit.avgAmount)}${topHabit.avgIntervalDays ? `，约每 ${topHabit.avgIntervalDays} 天一次` : ''}。`,
+        tone: 'positive',
+      });
+    }
+
+    if (smallShare >= 60) {
+      insights.push({
+        tag: '金额结构',
+        title: `小额高频特征明显（¥20 以内占 ${smallShare}%）`,
+        detail: `单笔支出中位数为 ${formatCentsYuan(medianAmount)}、均值 ${formatCentsYuan(avgAmount)}；琐碎小额累计影响月度结余，可重点关注日常微消费。`,
+        tone: 'warn',
+      });
+    } else {
+      insights.push({
+        tag: '金额结构',
+        title: `单笔均额 ${formatCentsYuan(avgAmount)} · 中位数 ${formatCentsYuan(medianAmount)}`,
+        detail: `小额（≤¥20）${smallCount} 笔、常规（¥20–¥100）${mediumCount} 笔、大额（>¥100）${largeCount} 笔，大额集中开支占比可控。`,
+        tone: 'accent',
+      });
+    }
+  }
+
+  return {
+    window: {
+      startDate,
+      endDate,
+      days: windowDays,
+      expenseCount: expenseRows.length,
+      incomeCount: incomeRows.length,
+      totalExpense,
+      totalIncome,
+      activeDays: activeDates.size,
+    },
+    weekdayRhythm: {
+      rhythmLabel,
+      preference: rhythmPreference,
+      weekdayAmount,
+      weekendAmount,
+      weekdayActiveDays: weekdayActive,
+      weekendActiveDays: weekendActive,
+      weekdayDailyAvg: weekdayCalendarAvg,
+      weekendDailyAvg: weekendCalendarAvg,
+      peakWeekday,
+      series: weekdaySeries,
+    },
+    timePeriods: {
+      timedCount,
+      untimedCount: expenseRows.length - timedCount,
+      topPeriod,
+      buckets: timeBuckets,
+    },
+    topLocations,
+    recurringItems,
+    ticketProfile: {
+      avgAmount,
+      medianAmount,
+      smallCount,
+      smallShare,
+      mediumCount,
+      largeCount,
+    },
+    insights,
+  };
+}
+
 function cookieValue(header, name) {
   for (const part of (header ?? '').split(';')) {
     const separator = part.indexOf('=');
@@ -115,7 +427,7 @@ function parseAmountCents(raw) {
   return NaN;
 }
 
-function safeTransaction(input) {
+function safeTransaction(input, { maxDate = '' } = {}) {
   if (!input || !['expense', 'income'].includes(input.kind)) return { error: '请选择收入或支出。' };
   const amountCents = parseAmountCents(input.amount);
   if (!Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 10000000000) {
@@ -133,6 +445,9 @@ function safeTransaction(input) {
   const parsedDate = new Date(`${input.occurredOn}T00:00:00Z`);
   if (Number.isNaN(parsedDate.valueOf()) || parsedDate.toISOString().slice(0, 10) !== input.occurredOn) {
     return { error: '请选择有效日期。' };
+  }
+  if (maxDate && input.occurredOn > maxDate) {
+    return { error: '日期不能晚于今天。' };
   }
   const projectValue = Object.hasOwn(input, 'project') ? input.project : input.note;
   const project = typeof projectValue === 'string' ? projectValue.trim() : '';
@@ -733,6 +1048,15 @@ export async function createApp({
     return next();
   }
 
+  function maxAllowedTransactionDate() {
+    if (allowLocalSqlite) {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    }
+    // Cloud deployments often run in UTC; allow up to UTC+14 so users east of UTC are never blocked just after midnight
+    return new Date(Date.now() + 14 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  }
+
   app.get('/api/config', (_req, res) => res.json({ demoMode }));
 
   app.get('/api/health', async (_req, res) => {
@@ -1247,7 +1571,7 @@ export async function createApp({
       db.all(`
         SELECT id, kind, amount, category, COALESCE(NULLIF(project, ''), note, '') AS project,
           COALESCE(NULLIF(project, ''), note, '') AS note, occurred_on AS "occurredOn",
-          detail_time AS "detailTime",
+          detail_time AS "detailTime", location, content,
           (SELECT name FROM users WHERE users.id = transactions.user_id) AS "createdBy"
         FROM transactions WHERE ${ledgerCondition} AND occurred_on >= ? AND occurred_on < ?
         ORDER BY occurred_on DESC, CASE WHEN COALESCE(detail_time, '') = '' THEN 0 ELSE 1 END ASC, detail_time DESC, id DESC LIMIT 5
@@ -1307,6 +1631,34 @@ export async function createApp({
     });
   });
 
+  app.get('/api/patterns', requireUser, requireLedger, async (req, res) => {
+    const month = monthKey(req.query.month);
+    const [year, monthNumber] = month.split('-').map(Number);
+    const daysInMonth = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+    const monthEnd = `${month}-${String(daysInMonth).padStart(2, '0')}`;
+    const todayCap = maxAllowedTransactionDate();
+    const endDate = monthEnd > todayCap ? todayCap : monthEnd;
+    const endObj = new Date(`${endDate}T00:00:00Z`);
+    const startObj = new Date(endObj);
+    const windowDays = 90;
+    startObj.setUTCDate(endObj.getUTCDate() - (windowDays - 1));
+    const startDate = formatUtcDate(startObj);
+
+    const rows = await db.all(`
+      SELECT kind, amount, category,
+        COALESCE(NULLIF(project, ''), note, '') AS project,
+        occurred_on AS "occurredOn",
+        detail_time AS "detailTime",
+        location,
+        content
+      FROM transactions
+      WHERE ${req.ledger.condition} AND occurred_on >= ? AND occurred_on <= ?
+      ORDER BY occurred_on DESC, id DESC
+    `, req.ledger.value, startDate, endDate);
+
+    return res.json(analyzePatterns(rows, { startDate, endDate, windowDays }));
+  });
+
   app.get('/api/transactions', requireUser, requireLedger, async (req, res) => {
     const month = monthKey(req.query.month);
     const [year, monthNumber] = month.split('-').map(Number);
@@ -1345,7 +1697,7 @@ export async function createApp({
   });
 
   app.post('/api/transactions', requireUser, requireLedger, requireWritableLedger, async (req, res) => {
-    const validated = safeTransaction(req.body);
+    const validated = safeTransaction(req.body, { maxDate: maxAllowedTransactionDate() });
     if (validated.error) return res.status(400).json({ error: validated.error });
     const item = validated.value;
     const input = req.body && typeof req.body === 'object' ? req.body : {};
@@ -1370,7 +1722,7 @@ export async function createApp({
   app.put('/api/transactions/:id', requireUser, requireLedger, requireWritableLedger, async (req, res) => {
     const transactionId = Number(req.params.id);
     if (!Number.isSafeInteger(transactionId) || transactionId < 1) return res.status(404).json({ error: '找不到这笔记录。' });
-    const validated = safeTransaction(req.body);
+    const validated = safeTransaction(req.body, { maxDate: maxAllowedTransactionDate() });
     if (validated.error) return res.status(400).json({ error: validated.error });
     const item = validated.value;
     const existing = await db.get(`
@@ -1639,7 +1991,7 @@ export async function createApp({
         detailTime: timeIndex < 0 ? '' : normalizeImportTime(row[timeIndex]),
         location: locationIndex < 0 ? '' : row[locationIndex],
         content: contentIndex < 0 ? '' : row[contentIndex],
-      });
+      }, { maxDate: maxAllowedTransactionDate() });
       if (validated.error) return res.status(400).json({ error: `第 ${index + 1} 行：${validated.error}` });
       if (locationIndex < 0 && req.user.profileType === 'student') validated.value.location = '学校';
       validatedRows.push(validated.value);
