@@ -774,6 +774,20 @@
 
                 <footer class="records-footer">
                   <span id="record-count">共 0 条记录</span>
+                  <div id="records-pagination" class="records-pagination" aria-label="记录分页" hidden>
+                    <label class="page-size-control">
+                      <span>每页</span>
+                      <select id="records-page-size" aria-label="每页显示条数">
+                        <option value="10" selected>10</option>
+                        <option value="20">20</option>
+                        <option value="50">50</option>
+                      </select>
+                      <span>条</span>
+                    </label>
+                    <button id="records-prev-page" class="button button-outline page-btn" type="button" aria-label="上一页">上一页</button>
+                    <span id="records-page-info" class="page-info">1 / 1</span>
+                    <button id="records-next-page" class="button button-outline page-btn" type="button" aria-label="下一页">下一页</button>
+                  </div>
                   <button id="template-download" class="text-button" type="button">
                     <span>下载 CSV 导入模板</span>
                     <svg class="icon"><use href="#i-download"/></svg>

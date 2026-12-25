@@ -54,6 +54,8 @@ const state = {
   search: '',
   sortKey: 'occurredOn',
   sortDir: 'desc',
+  recordsPage: 1,
+  recordsPageSize: 10,
   records: [],
   dashboard: null,
   editing: null,
@@ -1329,12 +1331,28 @@ function updateSortIndicators() {
 
 function renderRecordsTable() {
   const ordered = sortedRecords(state.records);
-  query('#record-count').textContent = `共 ${ordered.length} 条记录`;
-  query('#nav-count').textContent = `${ordered.length}`;
+  const total = ordered.length;
+  const pageSize = Math.max(1, Number(state.recordsPageSize || 10));
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  state.recordsPage = Math.min(Math.max(1, Number(state.recordsPage || 1)), totalPages);
+  const startIndex = (state.recordsPage - 1) * pageSize;
+  const pageRows = ordered.slice(startIndex, startIndex + pageSize);
+
+  query('#record-count').textContent = total
+    ? `第 ${startIndex + 1}–${startIndex + pageRows.length} 条，共 ${total} 条记录`
+    : '共 0 条记录';
+  query('#nav-count').textContent = `${total}`;
+  const pagination = query('#records-pagination');
+  if (pagination) {
+    pagination.hidden = total === 0;
+    query('#records-page-info').textContent = `${state.recordsPage} / ${totalPages}`;
+    query('#records-prev-page').disabled = state.recordsPage <= 1;
+    query('#records-next-page').disabled = state.recordsPage >= totalPages;
+  }
   updateSortIndicators();
   const body = query('#records-body');
   body.replaceChildren();
-  for (const item of ordered) {
+  for (const item of pageRows) {
     const row = document.createElement('tr');
     row.dataset.kind = item.kind;
     const categoryCell = document.createElement('td');
@@ -2935,13 +2953,34 @@ function bindEvents() {
   });
   all('.filter-tab').forEach((button) => button.addEventListener('click', () => {
     state.filter = button.dataset.filter;
+    state.recordsPage = 1;
     all('.filter-tab').forEach((tab) => tab.classList.toggle('is-selected', tab === button));
     refreshRecords();
   }));
 
+  query('#records-page-size')?.addEventListener('change', (event) => {
+    state.recordsPageSize = Math.max(1, Number(event.currentTarget.value) || 10);
+    state.recordsPage = 1;
+    renderRecordsTable();
+  });
+  query('#records-prev-page')?.addEventListener('click', () => {
+    if (state.recordsPage > 1) {
+      state.recordsPage -= 1;
+      renderRecordsTable();
+    }
+  });
+  query('#records-next-page')?.addEventListener('click', () => {
+    const totalPages = Math.max(1, Math.ceil(state.records.length / Math.max(1, Number(state.recordsPageSize || 10))));
+    if (state.recordsPage < totalPages) {
+      state.recordsPage += 1;
+      renderRecordsTable();
+    }
+  });
+
   let searchTimer;
   query('#record-search').addEventListener('input', (event) => {
     state.search = event.currentTarget.value.trim();
+    state.recordsPage = 1;
     window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(refreshRecords, 180);
   });
