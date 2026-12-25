@@ -2759,7 +2759,7 @@ async function initDesktopBridge() {
     if (loader) {
       if (loaderText) {
         loaderText.textContent = nextMode === 'cloud'
-          ? '正在连接云端账本 myfinancial3942.site…'
+          ? '正在智能匹配可用云端节点…'
           : '正在切换至本地离线账本…';
       }
       loader.hidden = false;
@@ -2770,9 +2770,12 @@ async function initDesktopBridge() {
   try {
     const info = await bridge.getInfo();
     currentMode = info.mode === 'cloud' ? 'cloud' : 'local';
+    const isFallbackCloud = currentMode === 'cloud' && window.location.hostname.endsWith('.onrender.com');
     const badge = query('#desktop-mode-badge');
     if (badge) {
-      badge.textContent = currentMode === 'cloud' ? '云端同步 · myfinancial3942.site' : '本地离线';
+      badge.textContent = currentMode === 'cloud'
+        ? (isFallbackCloud ? '云端同步 · 直连备用节点' : '云端同步 · myfinancial3942.site')
+        : '本地离线';
     }
     all('[data-desktop-mode]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.desktopMode === currentMode);
@@ -2780,7 +2783,9 @@ async function initDesktopBridge() {
     if (authHint && authHintText && authHintBtn) {
       authHint.hidden = false;
       if (currentMode === 'cloud') {
-        authHintText.textContent = '已连接云端账本（myfinancial3942.site），可使用网页版账号登录';
+        authHintText.textContent = isFallbackCloud
+          ? '已通过国内直连备用节点连接云端账本（fencun-ledger.onrender.com），与网页版账号互通'
+          : '已连接云端账本（myfinancial3942.site），可使用网页版账号登录';
         authHintBtn.textContent = '切回本地离线';
       } else {
         authHintText.textContent = '当前为本地离线账本（仅存本机，与网页版账号独立）';

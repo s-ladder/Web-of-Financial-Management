@@ -1,10 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, session, shell } from 'electron';
 
 const desktopRoot = path.dirname(fileURLToPath(import.meta.url));
-const CLOUD_URL = 'https://myfinancial3942.site/';
+const PRIMARY_CLOUD_URL = 'https://myfinancial3942.site/';
+const FALLBACK_CLOUD_URL = 'https://fencun-ledger.onrender.com/';
+const CLOUD_URLS = [PRIMARY_CLOUD_URL, FALLBACK_CLOUD_URL];
+let activeCloudUrl = PRIMARY_CLOUD_URL;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -88,8 +91,40 @@ async function startEmbeddedServer() {
   return localUrl;
 }
 
-function currentTargetUrl() {
-  return settings.mode === 'cloud' ? CLOUD_URL : localUrl;
+function isCloudUrl(url) {
+  return CLOUD_URLS.some((prefix) => String(url || '').startsWith(prefix));
+}
+
+async function probeCloudEndpoint(baseUrl, timeoutMs) {
+  try {
+    const response = await net.fetch(`${baseUrl}api/health`, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return response.status < 500;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveReachableCloudUrl() {
+  const primaryProbe = probeCloudEndpoint(PRIMARY_CLOUD_URL, 3500);
+  const fallbackProbe = probeCloudEndpoint(FALLBACK_CLOUD_URL, 10000);
+  if (await primaryProbe) {
+    activeCloudUrl = PRIMARY_CLOUD_URL;
+    return activeCloudUrl;
+  }
+  if (await fallbackProbe) {
+    activeCloudUrl = FALLBACK_CLOUD_URL;
+    return activeCloudUrl;
+  }
+  activeCloudUrl = FALLBACK_CLOUD_URL;
+  return activeCloudUrl;
+}
+
+async function currentTargetUrl() {
+  return settings.mode === 'cloud' ? resolveReachableCloudUrl() : localUrl;
 }
 
 function setupDownloadHandler(ses) {
@@ -171,8 +206,7 @@ async function createMainWindow() {
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
     const allowedLocal = url.startsWith(localUrl);
-    const allowedCloud = url.startsWith(CLOUD_URL);
-    if (!allowedLocal && !allowedCloud) {
+    if (!allowedLocal && !isCloudUrl(url)) {
       event.preventDefault();
       if (url.startsWith('https://')) shell.openExternal(url);
     }
@@ -180,11 +214,16 @@ async function createMainWindow() {
 
   mainWindow.webContents.on('did-fail-load', async (_event, errorCode, errorDescription, validatedURL) => {
     if (errorCode === -3 || !mainWindow || mainWindow.isDestroyed()) return;
-    if (validatedURL.startsWith(CLOUD_URL)) {
+    if (validatedURL.startsWith(PRIMARY_CLOUD_URL)) {
+      activeCloudUrl = FALLBACK_CLOUD_URL;
+      mainWindow.loadURL(FALLBACK_CLOUD_URL);
+      return;
+    }
+    if (isCloudUrl(validatedURL)) {
       const choice = await dialog.showMessageBox(mainWindow, {
         type: 'warning',
         title: '无法连接云端账本',
-        message: '当前无法连接到线上服务 myfinancial3942.site。',
+        message: '当前无法连接到云端服务（主域名及备用节点均不可达）。',
         detail: `网络信息：${errorDescription}。你可以切换至本机离线 SQLite 账本继续记账，或稍后重试。`,
         buttons: ['切换本地离线账本', '重试连接'],
         defaultId: 0,
@@ -195,30 +234,32 @@ async function createMainWindow() {
         saveSettings();
         mainWindow.loadURL(localUrl);
       } else {
-        mainWindow.loadURL(CLOUD_URL);
+        mainWindow.loadURL(await resolveReachableCloudUrl());
       }
     }
   });
 
-  await mainWindow.loadURL(currentTargetUrl());
+  await mainWindow.loadURL(await currentTargetUrl());
 }
 
 ipcMain.handle('desktop:get-info', () => ({
   mode: settings.mode,
-  cloudUrl: CLOUD_URL,
+  cloudUrl: activeCloudUrl,
+  cloudUrls: CLOUD_URLS,
   dataDir: app.getPath('userData'),
   version: app.getVersion(),
 }));
 
 ipcMain.handle('desktop:switch-mode', async (_event, nextMode) => {
   const mode = nextMode === 'cloud' ? 'cloud' : 'local';
-  if (mode === settings.mode && mainWindow?.webContents.getURL().startsWith(mode === 'cloud' ? CLOUD_URL : localUrl)) {
+  const currentUrl = mainWindow?.webContents.getURL() || '';
+  if (mode === settings.mode && (mode === 'cloud' ? isCloudUrl(currentUrl) : currentUrl.startsWith(localUrl))) {
     return mode;
   }
   settings.mode = mode;
   saveSettings();
   if (mainWindow && !mainWindow.isDestroyed()) {
-    await mainWindow.loadURL(currentTargetUrl());
+    await mainWindow.loadURL(await currentTargetUrl());
   }
   return mode;
 });
