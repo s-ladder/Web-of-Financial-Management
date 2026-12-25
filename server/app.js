@@ -1794,36 +1794,91 @@ export async function createApp({
     return { householdId, targetUserId: req.user.id, targetName: req.user.name };
   }
 
+  function formatCommentRow(row) {
+    return {
+      id: Number(row.id),
+      householdId: Number(row.householdId),
+      targetUserId: Number(row.targetUserId),
+      authorId: Number(row.authorId),
+      authorName: row.authorName,
+      parentId: row.parentId === null || row.parentId === undefined ? null : Number(row.parentId),
+      replyToUserId: row.replyToUserId === null || row.replyToUserId === undefined ? null : Number(row.replyToUserId),
+      replyToName: row.replyToName || '',
+      month: row.month,
+      content: row.content,
+      createdAt: row.createdAt,
+    };
+  }
+
+  app.get('/api/ledger-comments/unread', requireUser, async (req, res) => {
+    if (req.user.isGuest) return res.json({ count: 0, lastSeenCommentId: 0, latest: null });
+    const userRow = await db.get('SELECT last_seen_comment_id AS "lastSeenCommentId" FROM users WHERE id = ?', req.user.id);
+    const lastSeenCommentId = Number(userRow?.lastSeenCommentId || 0);
+    const countRow = await db.get(`
+      SELECT COUNT(*) AS count
+      FROM ledger_comments
+      WHERE (target_user_id = ? OR reply_to_user_id = ?) AND author_id <> ? AND id > ?
+    `, req.user.id, req.user.id, req.user.id, lastSeenCommentId);
+    const latestRow = await db.get(`
+      SELECT id, household_id AS "householdId", target_user_id AS "targetUserId",
+        author_id AS "authorId", author_name AS "authorName",
+        parent_id AS "parentId", reply_to_user_id AS "replyToUserId", reply_to_name AS "replyToName",
+        month, content, created_at AS "createdAt"
+      FROM ledger_comments
+      WHERE (target_user_id = ? OR reply_to_user_id = ?) AND author_id <> ? AND id > ?
+      ORDER BY id DESC LIMIT 1
+    `, req.user.id, req.user.id, req.user.id, lastSeenCommentId);
+    return res.json({
+      count: Number(countRow?.count || 0),
+      lastSeenCommentId,
+      latest: latestRow ? formatCommentRow(latestRow) : null,
+    });
+  });
+
+  app.post('/api/ledger-comments/read', requireUser, async (req, res) => {
+    if (req.user.isGuest) return res.json({ ok: true, lastSeenCommentId: 0 });
+    const maxRow = await db.get(
+      'SELECT COALESCE(MAX(id), 0) AS "maxId" FROM ledger_comments WHERE target_user_id = ? OR reply_to_user_id = ?',
+      req.user.id,
+      req.user.id,
+    );
+    const currentRow = await db.get('SELECT last_seen_comment_id AS "lastSeenCommentId" FROM users WHERE id = ?', req.user.id);
+    const maxId = Number(maxRow?.maxId || 0);
+    const requested = Number(req.body?.lastCommentId);
+    const candidate = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, maxId) : maxId;
+    const nextSeen = Math.max(Number(currentRow?.lastSeenCommentId || 0), candidate);
+    await db.run('UPDATE users SET last_seen_comment_id = ? WHERE id = ?', nextSeen, req.user.id);
+    return res.json({ ok: true, lastSeenCommentId: nextSeen });
+  });
+
   app.get('/api/ledger-comments', requireUser, async (req, res) => {
     const scopeAccess = await resolveCommentAccess(req);
     if (scopeAccess.error) return res.status(scopeAccess.status).json({ error: scopeAccess.error });
+    const userRow = await db.get('SELECT last_seen_comment_id AS "lastSeenCommentId" FROM users WHERE id = ?', req.user.id);
+    const lastSeenCommentId = Number(userRow?.lastSeenCommentId || 0);
     const monthFilter = typeof req.query.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(req.query.month) ? req.query.month : null;
     const rows = monthFilter
       ? await db.all(`
           SELECT id, household_id AS "householdId", target_user_id AS "targetUserId",
-            author_id AS "authorId", author_name AS "authorName", month, content, created_at AS "createdAt"
+            author_id AS "authorId", author_name AS "authorName",
+            parent_id AS "parentId", reply_to_user_id AS "replyToUserId", reply_to_name AS "replyToName",
+            month, content, created_at AS "createdAt"
           FROM ledger_comments
-          WHERE household_id = ? AND target_user_id = ? AND (month = ? OR month = 'all')
-          ORDER BY id DESC LIMIT 50
+          WHERE household_id = ? AND target_user_id = ? AND (parent_id IS NOT NULL OR month = ? OR month = 'all')
+          ORDER BY id DESC LIMIT 150
         `, scopeAccess.householdId, scopeAccess.targetUserId, monthFilter)
       : await db.all(`
           SELECT id, household_id AS "householdId", target_user_id AS "targetUserId",
-            author_id AS "authorId", author_name AS "authorName", month, content, created_at AS "createdAt"
+            author_id AS "authorId", author_name AS "authorName",
+            parent_id AS "parentId", reply_to_user_id AS "replyToUserId", reply_to_name AS "replyToName",
+            month, content, created_at AS "createdAt"
           FROM ledger_comments
           WHERE household_id = ? AND target_user_id = ?
-          ORDER BY id DESC LIMIT 50
+          ORDER BY id DESC LIMIT 150
         `, scopeAccess.householdId, scopeAccess.targetUserId);
     return res.json({
-      comments: rows.map((row) => ({
-        id: Number(row.id),
-        householdId: Number(row.householdId),
-        targetUserId: Number(row.targetUserId),
-        authorId: Number(row.authorId),
-        authorName: row.authorName,
-        month: row.month,
-        content: row.content,
-        createdAt: row.createdAt,
-      })),
+      lastSeenCommentId,
+      comments: rows.map(formatCommentRow),
     });
   });
 
@@ -1834,37 +1889,67 @@ export async function createApp({
     if (!rawContent || rawContent.length > 300) {
       return res.status(400).json({ error: '点评内容需为 1 到 300 个字符。' });
     }
-    const month = typeof req.body?.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(req.body.month) ? req.body.month : 'all';
+    let month = typeof req.body?.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(req.body.month) ? req.body.month : 'all';
+    let parentId = null;
+    let replyToUserId = null;
+    let replyToName = '';
+
+    if (req.body?.parentId !== undefined && req.body?.parentId !== null && req.body?.parentId !== '') {
+      const requestedParentId = Number(req.body.parentId);
+      if (!Number.isSafeInteger(requestedParentId) || requestedParentId < 1) {
+        return res.status(400).json({ error: '要回复的点评不存在。' });
+      }
+      const parentRow = await db.get(`
+        SELECT id, parent_id AS "parentId", author_id AS "authorId", author_name AS "authorName", month
+        FROM ledger_comments
+        WHERE id = ? AND household_id = ? AND target_user_id = ?
+      `, requestedParentId, scopeAccess.householdId, scopeAccess.targetUserId);
+      if (!parentRow) return res.status(404).json({ error: '要回复的点评不存在。' });
+      parentId = parentRow.parentId ? Number(parentRow.parentId) : Number(parentRow.id);
+      month = parentRow.month || month;
+
+      const requestedReplyUser = Number(req.body?.replyToUserId);
+      if (Number.isSafeInteger(requestedReplyUser) && requestedReplyUser >= 1) {
+        const targetMember = await db.get(`
+          SELECT u.id, u.name
+          FROM household_members hm
+          JOIN users u ON u.id = hm.user_id
+          WHERE hm.household_id = ? AND u.id = ?
+        `, scopeAccess.householdId, requestedReplyUser);
+        if (targetMember) {
+          replyToUserId = Number(targetMember.id);
+          replyToName = targetMember.name;
+        }
+      }
+      if (!replyToUserId) {
+        replyToUserId = Number(parentRow.authorId);
+        replyToName = parentRow.authorName || '';
+      }
+    }
+
     const result = await db.run(`
-      INSERT INTO ledger_comments (household_id, target_user_id, author_id, author_name, month, content)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `, scopeAccess.householdId, scopeAccess.targetUserId, req.user.id, req.user.name, month, rawContent);
-    if (scopeAccess.targetUserId !== req.user.id) {
+      INSERT INTO ledger_comments (household_id, target_user_id, author_id, author_name, parent_id, reply_to_user_id, reply_to_name, month, content)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, scopeAccess.householdId, scopeAccess.targetUserId, req.user.id, req.user.name, parentId, replyToUserId, replyToName, month, rawContent);
+    if (scopeAccess.targetUserId !== req.user.id || (replyToUserId && replyToUserId !== req.user.id)) {
       await recordAudit({
         householdId: scopeAccess.householdId,
         actorId: req.user.id,
         actorName: req.user.name,
-        targetId: scopeAccess.targetUserId,
-        action: 'ledger.comment',
+        targetId: replyToUserId && replyToUserId !== req.user.id ? replyToUserId : scopeAccess.targetUserId,
+        action: parentId ? 'ledger.comment_reply' : 'ledger.comment',
         detail: `${scopeAccess.targetName} (${month})`,
       });
     }
     const inserted = await db.get(`
       SELECT id, household_id AS "householdId", target_user_id AS "targetUserId",
-        author_id AS "authorId", author_name AS "authorName", month, content, created_at AS "createdAt"
+        author_id AS "authorId", author_name AS "authorName",
+        parent_id AS "parentId", reply_to_user_id AS "replyToUserId", reply_to_name AS "replyToName",
+        month, content, created_at AS "createdAt"
       FROM ledger_comments WHERE id = ?
     `, Number(result.lastInsertRowid));
     return res.status(201).json({
-      comment: {
-        id: Number(inserted.id),
-        householdId: Number(inserted.householdId),
-        targetUserId: Number(inserted.targetUserId),
-        authorId: Number(inserted.authorId),
-        authorName: inserted.authorName,
-        month: inserted.month,
-        content: inserted.content,
-        createdAt: inserted.createdAt,
-      },
+      comment: formatCommentRow(inserted),
     });
   });
 
@@ -1876,7 +1961,7 @@ export async function createApp({
     if (Number(row.authorId) !== req.user.id && Number(row.targetUserId) !== req.user.id) {
       return res.status(403).json({ error: '只能删除自己发表的或自己账本上的点评。' });
     }
-    await db.run('DELETE FROM ledger_comments WHERE id = ?', commentId);
+    await db.run('DELETE FROM ledger_comments WHERE parent_id = ? OR id = ?', commentId, commentId);
     return res.status(204).end();
   });
 

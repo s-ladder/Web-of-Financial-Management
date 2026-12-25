@@ -128,6 +128,7 @@ const postgresSchema = `
     profile_type TEXT NOT NULL DEFAULT 'student' CHECK (profile_type IN ('student', 'employee', 'family')),
     is_guest BOOLEAN NOT NULL DEFAULT FALSE,
     onboarding_done BOOLEAN NOT NULL DEFAULT FALSE,
+    last_seen_comment_id BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_type TEXT NOT NULL DEFAULT 'student' CHECK (profile_type IN ('student', 'employee', 'family'));
@@ -135,6 +136,7 @@ const postgresSchema = `
   ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_hash TEXT;
   ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_salt TEXT;
   ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_done BOOLEAN NOT NULL DEFAULT FALSE;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_comment_id BIGINT NOT NULL DEFAULT 0;
   CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -212,10 +214,16 @@ const postgresSchema = `
     target_user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     author_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     author_name TEXT NOT NULL DEFAULT '',
+    parent_id BIGINT REFERENCES ledger_comments(id) ON DELETE CASCADE,
+    reply_to_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    reply_to_name TEXT NOT NULL DEFAULT '',
     month TEXT NOT NULL DEFAULT 'all',
     content TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  ALTER TABLE ledger_comments ADD COLUMN IF NOT EXISTS parent_id BIGINT REFERENCES ledger_comments(id) ON DELETE CASCADE;
+  ALTER TABLE ledger_comments ADD COLUMN IF NOT EXISTS reply_to_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
+  ALTER TABLE ledger_comments ADD COLUMN IF NOT EXISTS reply_to_name TEXT NOT NULL DEFAULT '';
   CREATE INDEX IF NOT EXISTS ledger_comments_target ON ledger_comments(household_id, target_user_id, id DESC);
 `;
 
@@ -266,6 +274,7 @@ export async function createDatabase(databasePath, {
       profile_type TEXT NOT NULL DEFAULT 'student',
     is_guest INTEGER NOT NULL DEFAULT 0,
       onboarding_done INTEGER NOT NULL DEFAULT 0,
+      last_seen_comment_id INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE IF NOT EXISTS sessions (
@@ -339,6 +348,9 @@ export async function createDatabase(databasePath, {
       target_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       author_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       author_name TEXT NOT NULL DEFAULT '',
+      parent_id INTEGER REFERENCES ledger_comments(id) ON DELETE CASCADE,
+      reply_to_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reply_to_name TEXT NOT NULL DEFAULT '',
       month TEXT NOT NULL DEFAULT 'all',
       content TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -361,6 +373,19 @@ export async function createDatabase(databasePath, {
   }
   if (!userColumns.some((column) => column.name === 'onboarding_done')) {
     await db.exec('ALTER TABLE users ADD COLUMN onboarding_done INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!userColumns.some((column) => column.name === 'last_seen_comment_id')) {
+    await db.exec('ALTER TABLE users ADD COLUMN last_seen_comment_id INTEGER NOT NULL DEFAULT 0');
+  }
+  const commentColumns = connection.prepare('PRAGMA table_info(ledger_comments)').all();
+  if (!commentColumns.some((column) => column.name === 'parent_id')) {
+    await db.exec('ALTER TABLE ledger_comments ADD COLUMN parent_id INTEGER REFERENCES ledger_comments(id) ON DELETE CASCADE');
+  }
+  if (!commentColumns.some((column) => column.name === 'reply_to_user_id')) {
+    await db.exec('ALTER TABLE ledger_comments ADD COLUMN reply_to_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL');
+  }
+  if (!commentColumns.some((column) => column.name === 'reply_to_name')) {
+    await db.exec("ALTER TABLE ledger_comments ADD COLUMN reply_to_name TEXT NOT NULL DEFAULT ''");
   }
   let transactionColumns = connection.prepare('PRAGMA table_info(transactions)').all();
   if (!transactionColumns.some((column) => column.name === 'household_id')) {

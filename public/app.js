@@ -61,6 +61,9 @@ const state = {
   recordRequest: 0,
   overviewRequest: 0,
   loadingCount: 0,
+  unreadCommentsCount: 0,
+  lastNotifiedCommentId: 0,
+  lastSeenCommentId: 0,
 };
 const profileLabels = { student: '学生账本', employee: '上班族账本', family: '家庭账本' };
 
@@ -400,12 +403,19 @@ async function enterWorkspace(user, household = undefined, { suppressOnboarding 
     state.categories = options;
   }
   await refreshOverview();
+  refreshUnreadComments({ announce: true });
+  startCommentUnreadPolling();
   if (!suppressOnboarding) maybeStartOnboarding();
 }
 
 function clearWorkspaceData() {
+  stopCommentUnreadPolling();
   state.dashboard = null;
   state.records = [];
+  state.unreadCommentsCount = 0;
+  state.lastNotifiedCommentId = 0;
+  state.lastSeenCommentId = 0;
+  syncUnreadCommentIndicators(0);
   state.overviewRequest += 1;
   state.recordRequest += 1;
   hideChartTooltip();
@@ -1520,6 +1530,82 @@ async function saveEntry(event) {
   }
 }
 
+let commentUnreadTimer = null;
+let commentPanelObserver = null;
+
+function syncUnreadCommentIndicators(count) {
+  const unread = Math.max(0, Number(count || 0));
+  state.unreadCommentsCount = unread;
+  const overviewDot = query('#overview-unread-dot');
+  const personalDot = query('#personal-unread-dot');
+  const panelBadge = query('#comments-unread-badge');
+  const markReadBtn = query('#ledger-comments-mark-read');
+  if (overviewDot) overviewDot.hidden = unread === 0;
+  if (personalDot) personalDot.hidden = unread === 0;
+  if (panelBadge) {
+    panelBadge.hidden = unread === 0;
+    if (unread > 0) panelBadge.textContent = `${unread} 条新点评`;
+  }
+  if (markReadBtn) {
+    markReadBtn.hidden = unread === 0 || state.ledgerScope !== 'personal';
+  }
+}
+
+async function refreshUnreadComments({ announce = false } = {}) {
+  if (!state.user || state.isGuest) {
+    syncUnreadCommentIndicators(0);
+    return;
+  }
+  try {
+    const result = await api('/api/ledger-comments/unread');
+    state.lastSeenCommentId = Number(result.lastSeenCommentId || 0);
+    const count = Number(result.count || 0);
+    syncUnreadCommentIndicators(count);
+    const latest = result.latest;
+    if (announce && latest && latest.id > state.lastNotifiedCommentId) {
+      state.lastNotifiedCommentId = latest.id;
+      const preview = String(latest.content || '').slice(0, 26);
+      const suffix = String(latest.content || '').length > 26 ? '…' : '';
+      const noun = latest.parentId ? '回复' : '点评';
+      toast(`收到 ${latest.authorName || '家庭成员'} 的新${noun}：「${preview}${suffix}」`);
+    }
+  } catch { /* ignore transient network issues */ }
+}
+
+async function markCommentsRead(lastCommentId = 0) {
+  if (!state.user || state.isGuest || state.unreadCommentsCount === 0) return;
+  try {
+    const result = await api('/api/ledger-comments/read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lastCommentId }),
+    });
+    state.lastSeenCommentId = Number(result.lastSeenCommentId || state.lastSeenCommentId);
+    syncUnreadCommentIndicators(0);
+    all('#ledger-comments-list .ledger-comment-item.is-unread').forEach((item) => {
+      item.classList.remove('is-unread');
+      item.querySelector('.comment-new-pill')?.remove();
+    });
+  } catch { /* ignore */ }
+}
+
+function startCommentUnreadPolling() {
+  stopCommentUnreadPolling();
+  if (!state.user || state.isGuest) return;
+  commentUnreadTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      refreshUnreadComments({ announce: true });
+    }
+  }, 60_000);
+}
+
+function stopCommentUnreadPolling() {
+  if (commentUnreadTimer) {
+    window.clearInterval(commentUnreadTimer);
+    commentUnreadTimer = null;
+  }
+}
+
 async function refreshLedgerComments() {
   const panel = query('#ledger-comments-panel');
   const list = query('#ledger-comments-list');
@@ -1535,6 +1621,8 @@ async function refreshLedgerComments() {
     const params = new URLSearchParams({ month: state.month });
     const url = scoped(`/api/ledger-comments?${params}`);
     const result = await api(url);
+    const seenId = Number(result.lastSeenCommentId ?? state.lastSeenCommentId ?? 0);
+    state.lastSeenCommentId = seenId;
     list.replaceChildren();
     if (!result.comments.length) {
       const empty = document.createElement('li');
@@ -1543,23 +1631,118 @@ async function refreshLedgerComments() {
       list.append(empty);
       return;
     }
-    result.comments.forEach((comment) => {
+    const allRows = result.comments || [];
+    const rootComments = allRows.filter((c) => !c.parentId);
+    const repliesByParent = new Map();
+    for (const c of allRows) {
+      if (!c.parentId) continue;
+      if (!repliesByParent.has(c.parentId)) repliesByParent.set(c.parentId, []);
+      repliesByParent.get(c.parentId).push(c);
+    }
+    for (const replies of repliesByParent.values()) {
+      replies.sort((a, b) => Number(a.id) - Number(b.id));
+    }
+
+    let unreadHere = 0;
+    const isCommentUnread = (comment) => (
+      Number(comment.authorId) !== Number(state.user?.id)
+      && Number(comment.id) > seenId
+      && (Number(comment.targetUserId) === Number(state.user?.id) || Number(comment.replyToUserId) === Number(state.user?.id))
+    );
+
+    const makeReplyForm = (parentId, replyToUserId, replyToName, mountEl) => {
+      query('.ledger-inline-reply-form', list)?.remove();
+      const replyForm = document.createElement('form');
+      replyForm.className = 'ledger-inline-reply-form';
+      replyForm.noValidate = true;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 300;
+      input.placeholder = `回复 ${replyToName || '成员'}…`;
+      input.setAttribute('aria-label', `回复 ${replyToName || '成员'}`);
+      const sendBtn = document.createElement('button');
+      sendBtn.type = 'submit';
+      sendBtn.className = 'button button-primary';
+      sendBtn.style.minHeight = '32px';
+      sendBtn.style.padding = '0 12px';
+      sendBtn.style.fontSize = '12px';
+      sendBtn.textContent = '发送';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'text-button';
+      cancelBtn.style.fontSize = '12px';
+      cancelBtn.textContent = '取消';
+      cancelBtn.addEventListener('click', () => replyForm.remove());
+      replyForm.append(input, sendBtn, cancelBtn);
+      replyForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const text = input.value.trim();
+        if (!text) return toast('请输入回复内容。', 'error');
+        setButtonLoading(sendBtn, true);
+        try {
+          const payload = {
+            scope: state.ledgerScope === 'member' ? 'member' : 'personal',
+            month: state.month,
+            parentId,
+            replyToUserId,
+            content: text,
+          };
+          if (state.ledgerScope === 'member' && state.memberView) payload.memberId = state.memberView.id;
+          await api('/api/ledger-comments', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          await refreshLedgerComments();
+          toast('回复已发送。');
+        } catch (error) {
+          toast(error.message, 'error');
+        } finally {
+          setButtonLoading(sendBtn, false);
+        }
+      });
+      mountEl.append(replyForm);
+      input.focus();
+    };
+
+    rootComments.forEach((comment) => {
+      const isUnread = isCommentUnread(comment);
+      if (isUnread) unreadHere += 1;
       const row = document.createElement('li');
-      row.className = 'ledger-comment-item';
+      row.className = `ledger-comment-item${isUnread ? ' is-unread' : ''}`;
+
+      const topRow = document.createElement('div');
+      topRow.className = 'ledger-comment-row';
       const body = document.createElement('div');
       body.className = 'ledger-comment-body';
       const meta = document.createElement('div');
       meta.className = 'ledger-comment-meta';
       const author = document.createElement('strong');
       author.textContent = comment.authorName || '成员';
+      meta.append(author);
+      if (isUnread) {
+        const pill = document.createElement('span');
+        pill.className = 'comment-new-pill';
+        pill.textContent = '新';
+        meta.append(pill);
+      }
       const stamp = document.createElement('span');
       stamp.textContent = `${comment.month !== 'all' ? `${comment.month} · ` : ''}${String(comment.createdAt || '').replace('T', ' ').slice(0, 16)}`;
-      meta.append(author, stamp);
+      meta.append(stamp);
       const text = document.createElement('p');
       text.className = 'ledger-comment-text';
       text.textContent = comment.content;
       body.append(meta, text);
-      row.append(body);
+
+      const actions = document.createElement('div');
+      actions.className = 'ledger-comment-actions';
+      const replyBtn = document.createElement('button');
+      replyBtn.type = 'button';
+      replyBtn.className = 'ledger-comment-reply-btn';
+      replyBtn.textContent = '回复';
+      replyBtn.addEventListener('click', () => makeReplyForm(comment.id, comment.authorId, comment.authorName, row));
+      actions.append(replyBtn);
+
       if (Number(comment.authorId) === Number(state.user?.id) || Number(comment.targetUserId) === Number(state.user?.id)) {
         const del = document.createElement('button');
         del.className = 'icon-button ledger-comment-delete';
@@ -1568,10 +1751,86 @@ async function refreshLedgerComments() {
         del.title = '删除点评';
         del.setAttribute('aria-label', '删除点评');
         del.append(icon('trash'));
-        row.append(del);
+        actions.append(del);
       }
+      topRow.append(body, actions);
+      row.append(topRow);
+
+      const replies = repliesByParent.get(comment.id) || [];
+      if (replies.length) {
+        const replyList = document.createElement('ul');
+        replyList.className = 'ledger-reply-list';
+        replies.forEach((reply) => {
+          const replyUnread = isCommentUnread(reply);
+          if (replyUnread) unreadHere += 1;
+          const item = document.createElement('li');
+          item.className = `ledger-reply-item${replyUnread ? ' is-unread' : ''}`;
+          const content = document.createElement('div');
+          content.className = 'ledger-reply-content';
+          if (replyUnread) {
+            const pill = document.createElement('span');
+            pill.className = 'comment-new-pill';
+            pill.style.marginRight = '5px';
+            pill.textContent = '新';
+            content.append(pill);
+          }
+          const aName = document.createElement('span');
+          aName.className = 'ledger-reply-author';
+          aName.textContent = reply.authorName || '成员';
+          content.append(aName);
+          if (reply.replyToName) {
+            const verb = document.createElement('span');
+            verb.className = 'ledger-reply-verb';
+            verb.textContent = '回复';
+            const tName = document.createElement('span');
+            tName.className = 'ledger-reply-author';
+            tName.textContent = reply.replyToName;
+            content.append(verb, tName);
+          }
+          const colon = document.createTextNode(`：${reply.content}`);
+          content.append(colon);
+          const rTime = document.createElement('span');
+          rTime.className = 'ledger-reply-time';
+          rTime.textContent = String(reply.createdAt || '').replace('T', ' ').slice(5, 16);
+          content.append(rTime);
+
+          const rActions = document.createElement('div');
+          rActions.className = 'ledger-comment-actions';
+          const rReplyBtn = document.createElement('button');
+          rReplyBtn.type = 'button';
+          rReplyBtn.className = 'ledger-comment-reply-btn';
+          rReplyBtn.textContent = '回复';
+          rReplyBtn.addEventListener('click', () => makeReplyForm(comment.id, reply.authorId, reply.authorName, row));
+          rActions.append(rReplyBtn);
+          if (Number(reply.authorId) === Number(state.user?.id) || Number(reply.targetUserId) === Number(state.user?.id)) {
+            const rDel = document.createElement('button');
+            rDel.className = 'icon-button ledger-comment-delete';
+            rDel.type = 'button';
+            rDel.dataset.commentId = reply.id;
+            rDel.title = '删除回复';
+            rDel.setAttribute('aria-label', '删除回复');
+            rDel.append(icon('trash'));
+            rActions.append(rDel);
+          }
+          item.append(content, rActions);
+          replyList.append(item);
+        });
+        row.append(replyList);
+      }
+
       list.append(row);
     });
+    if (unreadHere > state.unreadCommentsCount) {
+      syncUnreadCommentIndicators(unreadHere);
+    }
+    if (!commentPanelObserver && 'IntersectionObserver' in window) {
+      commentPanelObserver = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting) && state.ledgerScope === 'personal' && state.unreadCommentsCount > 0) {
+          markCommentsRead();
+        }
+      }, { threshold: 0.4 });
+      commentPanelObserver.observe(panel);
+    }
   } catch {
     list.replaceChildren();
   }
@@ -2310,6 +2569,7 @@ function bindEvents() {
         body: JSON.stringify(body),
       });
       input.value = '';
+      if (state.ledgerScope === 'personal') await markCommentsRead();
       await refreshLedgerComments();
       toast('点评已发布。');
     } catch (error) {
@@ -2318,6 +2578,8 @@ function bindEvents() {
       setButtonLoading(submit, false);
     }
   });
+
+  query('#ledger-comments-mark-read')?.addEventListener('click', () => markCommentsRead());
 
   query('#ledger-comments-list').addEventListener('click', async (event) => {
     const btn = event.target.closest('.ledger-comment-delete');

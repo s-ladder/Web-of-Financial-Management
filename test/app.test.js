@@ -1154,3 +1154,95 @@ test('future dates are rejected, dashboard recent preserves content, and pattern
   assert.equal(patterns.payload.recurringItems[0].count, 2);
   assert.ok(patterns.payload.insights.length >= 3);
 });
+
+test('unread ledger comment count and mark-as-read work for family members', async (t) => {
+  const server = await launch(t);
+  const owner = await register(server, '账本主人', 'comment-unread-owner@example.com');
+  const member = await register(server, '家庭成员', 'comment-unread-member@example.com');
+  const ownerSession = await server.request('/api/session', { cookie: owner });
+  const ownerId = ownerSession.payload.user.id;
+
+  const hh = await server.request('/api/household', {
+    method: 'POST',
+    cookie: owner,
+    body: { name: '点评测试家' },
+  });
+  await server.request('/api/household/join', {
+    method: 'POST',
+    cookie: member,
+    body: { inviteCode: hh.payload.household.inviteCode },
+  });
+  await server.request('/api/household/access-requests', {
+    method: 'POST',
+    cookie: member,
+    body: { targetUserId: ownerId },
+  });
+  const memberHousehold = await server.request('/api/household', { cookie: member });
+  const requestId = memberHousehold.payload.household.accessRequests.outgoing[0].id;
+  await server.request(`/api/household/access-requests/${requestId}`, {
+    method: 'PATCH',
+    cookie: owner,
+    body: { action: 'approve' },
+  });
+
+  const postRes = await server.request('/api/ledger-comments', {
+    method: 'POST',
+    cookie: member,
+    body: { scope: 'member', memberId: ownerId, month: localDate().slice(0, 7), content: '这周餐饮控制得不错！' },
+  });
+  assert.equal(postRes.response.status, 201);
+  const parentCommentId = postRes.payload.comment.id;
+
+  const ownerUnread = await server.request('/api/ledger-comments/unread', { cookie: owner });
+  assert.equal(ownerUnread.response.status, 200);
+  assert.equal(ownerUnread.payload.count, 1);
+  assert.equal(ownerUnread.payload.latest.authorName, '家庭成员');
+  assert.equal(ownerUnread.payload.latest.content, '这周餐饮控制得不错！');
+
+  const memberUnread = await server.request('/api/ledger-comments/unread', { cookie: member });
+  assert.equal(memberUnread.payload.count, 0);
+
+  // Owner marks read and replies to member's comment (WeChat Moments style thread)
+  const readRes = await server.request('/api/ledger-comments/read', {
+    method: 'POST',
+    cookie: owner,
+    body: { lastCommentId: ownerUnread.payload.latest.id },
+  });
+  assert.equal(readRes.response.status, 200);
+
+  const afterRead = await server.request('/api/ledger-comments/unread', { cookie: owner });
+  assert.equal(afterRead.payload.count, 0);
+  assert.equal(afterRead.payload.latest, null);
+
+  const replyRes = await server.request('/api/ledger-comments', {
+    method: 'POST',
+    cookie: owner,
+    body: {
+      scope: 'personal',
+      month: localDate().slice(0, 7),
+      parentId: parentCommentId,
+      content: '谢谢夸奖，下周继续保持！',
+    },
+  });
+  assert.equal(replyRes.response.status, 201);
+  assert.equal(replyRes.payload.comment.parentId, parentCommentId);
+  assert.equal(replyRes.payload.comment.replyToName, '家庭成员');
+
+  // Member receives unread notification for the reply!
+  const memberReplyUnread = await server.request('/api/ledger-comments/unread', { cookie: member });
+  assert.equal(memberReplyUnread.payload.count, 1);
+  assert.equal(memberReplyUnread.payload.latest.parentId, parentCommentId);
+  assert.equal(memberReplyUnread.payload.latest.content, '谢谢夸奖，下周继续保持！');
+
+  // Both parties can see the threaded comments
+  const ownerList = await server.request(`/api/ledger-comments?scope=personal&month=${localDate().slice(0, 7)}`, { cookie: owner });
+  assert.equal(ownerList.payload.comments.length, 2);
+  const memberList = await server.request(`/api/ledger-comments?scope=member&memberId=${ownerId}&month=${localDate().slice(0, 7)}`, { cookie: member });
+  assert.equal(memberList.payload.comments.length, 2);
+
+  // Deleting root comment cascades and deletes its replies
+  const delRes = await server.request(`/api/ledger-comments/${parentCommentId}`, { method: 'DELETE', cookie: owner });
+  assert.equal(delRes.response.status, 204);
+  const emptyList = await server.request(`/api/ledger-comments?scope=personal&month=${localDate().slice(0, 7)}`, { cookie: owner });
+  assert.equal(emptyList.payload.comments.length, 0);
+});

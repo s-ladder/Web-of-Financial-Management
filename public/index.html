@@ -242,6 +242,7 @@
             <button class="nav-link is-active" data-view="overview" type="button" title="总览" aria-label="总览">
               <svg class="icon"><use href="#i-grid"/></svg>
               <span>总览</span>
+              <span id="overview-unread-dot" class="unread-dot" hidden aria-label="有未读点评"></span>
             </button>
             <button class="nav-link" data-view="analysis" type="button" title="数据分析" aria-label="数据分析">
               <svg class="icon"><use href="#i-chart"/></svg>
@@ -325,7 +326,10 @@
             <div class="topbar-right">
               <span id="today-label" class="today-label"></span>
               <div id="ledger-switch" class="ledger-switch" role="tablist" aria-label="切换账本">
-                <button class="ledger-tab is-active" data-scope="personal" type="button" role="tab" aria-selected="true">个人</button>
+                <button class="ledger-tab is-active" data-scope="personal" type="button" role="tab" aria-selected="true">
+                  <span>个人</span>
+                  <span id="personal-unread-dot" class="unread-dot unread-dot-inline" hidden aria-label="有未读点评"></span>
+                </button>
                 <button id="household-ledger-tab" class="ledger-tab" data-scope="household" type="button" role="tab" aria-selected="false" hidden>家庭</button>
                 <button id="member-ledger-tab" class="ledger-tab" data-scope="member" type="button" role="tab" aria-selected="false" hidden>成员账本</button>
               </div>
@@ -467,11 +471,15 @@
               </section>
 
               <section id="ledger-comments-panel" class="panel ledger-comments-panel" aria-labelledby="ledger-comments-title" hidden>
-                <div class="panel-heading">
+                <div class="panel-heading ledger-comments-heading">
                   <div>
-                    <h2 id="ledger-comments-title">家庭成员点评</h2>
+                    <div class="ledger-comments-title-row">
+                      <h2 id="ledger-comments-title">家庭成员点评</h2>
+                      <span id="comments-unread-badge" class="comments-unread-badge" hidden></span>
+                    </div>
                     <span id="ledger-comments-caption" class="panel-sub">获得授权查看个人账本的成员可在此留言或回复</span>
                   </div>
+                  <button id="ledger-comments-mark-read" class="text-button comments-mark-read-btn" type="button" hidden>标为已读</button>
                 </div>
                 <form id="ledger-comment-form" class="ledger-comment-form" novalidate>
                   <input id="ledger-comment-input" name="content" type="text" maxlength="300" placeholder="写下消费建议或月度点评…" aria-label="账本点评内容" required>
