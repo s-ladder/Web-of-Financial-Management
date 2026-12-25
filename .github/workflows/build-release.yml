@@ -1,0 +1,113 @@
+name: Build & Publish Client Releases
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'mobile/**'
+      - 'desktop/**'
+      - 'public/**'
+      - 'server/**'
+      - '.github/workflows/build-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Capacitor dependencies & sync Android
+        working-directory: mobile
+        run: |
+          npm ci --no-audit --no-fund
+          npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Stage APK artifact
+        run: |
+          mkdir -p release-assets
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk release-assets/fencun-ledger.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fencun-ledger-apk
+          path: release-assets/fencun-ledger.apk
+
+  build-windows:
+    name: Build Windows EXE
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install desktop dependencies & build Windows installers
+        working-directory: desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npm run dist
+
+      - name: Stage EXE artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          Copy-Item "desktop/dist/分寸账本-Setup-1.0.0.exe" "release-assets/fencun-ledger-Setup-1.0.0.exe"
+          Copy-Item "desktop/dist/分寸账本-Portable-1.0.0.exe" "release-assets/fencun-ledger-Portable-1.0.0.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fencun-ledger-windows
+          path: release-assets/*.exe
+
+  publish-release:
+    name: Publish Latest GitHub Release
+    needs: [build-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect release files
+        run: |
+          mkdir -p dist-release
+          find artifacts -type f \( -name '*.apk' -o -name '*.exe' \) -exec cp {} dist-release/ \;
+          ls -lh dist-release/
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: 分寸账本客户端（Windows / Android）
+          body: |
+            自动构建的分寸账本客户端安装包（与线上云端账本 `https://fencun-ledger.onrender.com/` 同步）：
+            - **Android 客户端**：`fencun-ledger.apk`
+            - **Windows 安装版**：`fencun-ledger-Setup-1.0.0.exe`
+            - **Windows 便携版**：`fencun-ledger-Portable-1.0.0.exe`
+          files: dist-release/*
+          draft: false
+          prerelease: false
+          make_latest: 'true'

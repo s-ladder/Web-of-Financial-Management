@@ -9,3 +9,8 @@ data/
 desktop/node_modules/
 desktop/dist/
 desktop/staged/
+mobile/node_modules/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/.gradle/
+mobile/android/local.properties

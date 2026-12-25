@@ -1,0 +1,19 @@
+{
+  "appId": "site.myfinancial3942.fencun",
+  "appName": "分寸账本",
+  "webDir": "www",
+  "server": {
+    "url": "https://fencun-ledger.onrender.com/",
+    "cleartext": false,
+    "androidScheme": "https",
+    "allowNavigation": [
+      "fencun-ledger.onrender.com",
+      "myfinancial3942.site",
+      "*.myfinancial3942.site"
+    ]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0b1118"
+  }
+}
