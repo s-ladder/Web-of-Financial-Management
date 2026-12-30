@@ -299,12 +299,56 @@ function attachChartTooltip(element, text) {
   });
 }
 
+const SAVED_LOGIN_KEY = 'fencun_saved_login_v1';
+
+function readSavedLogin() {
+  try {
+    const raw = window.localStorage.getItem(SAVED_LOGIN_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.email === 'string' && typeof parsed.password === 'string') {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+function saveLoginCredentials(email, password) {
+  try {
+    window.localStorage.setItem(SAVED_LOGIN_KEY, JSON.stringify({ email, password }));
+  } catch {}
+}
+
+function clearSavedLogin() {
+  try {
+    window.localStorage.removeItem(SAVED_LOGIN_KEY);
+  } catch {}
+}
+
+function applySavedLogin(form) {
+  const rememberBox = query('#remember-password', form);
+  if (!rememberBox) return;
+  const saved = readSavedLogin();
+  const emailInput = query('[name="email"]', form);
+  const passwordInput = query('[name="password"]', form);
+  if (saved) {
+    emailInput.value = saved.email;
+    passwordInput.value = saved.password;
+    rememberBox.checked = true;
+  } else {
+    passwordInput.value = '';
+    rememberBox.checked = false;
+  }
+}
+
 function setAuthMode(registering) {
   const form = query('#auth-form');
   form.dataset.mode = registering ? 'register' : 'login';
   query('#name-field').hidden = !registering;
   query('#profile-field').hidden = !registering;
   query('#forgot-password-btn').hidden = registering;
+  const rememberField = query('#remember-field');
+  if (rememberField) rememberField.hidden = registering;
   query('#auth-tab-login').classList.toggle('is-active', !registering);
   query('#auth-tab-login').setAttribute('aria-selected', String(!registering));
   query('#auth-tab-register').classList.toggle('is-active', registering);
@@ -317,7 +361,11 @@ function setAuthMode(registering) {
   const password = query('[name="password"]', form);
   password.autocomplete = registering ? 'new-password' : 'current-password';
   password.placeholder = registering ? '至少 8 位，含字母和数字' : '输入密码';
-  password.value = '';
+  if (registering) {
+    password.value = '';
+  } else {
+    applySavedLogin(form);
+  }
   clearFormErrors(form, 'data-field-error');
   errorMessage(query('#auth-error'));
 }
@@ -2440,6 +2488,13 @@ function bindEvents() {
     });
   }
 
+  const rememberBox = query('#remember-password');
+  if (rememberBox) {
+    rememberBox.addEventListener('change', () => {
+      if (!rememberBox.checked) clearSavedLogin();
+    });
+  }
+
   all('[data-auth-mode]').forEach((button) => {
     button.addEventListener('click', () => setAuthMode(button.dataset.authMode === 'register'));
   });
@@ -2453,11 +2508,23 @@ function bindEvents() {
     errorMessage(query('#auth-error'));
     try {
       const endpoint = form.dataset.mode === 'register' ? '/api/auth/register' : '/api/auth/login';
+      const rawPayload = Object.fromEntries(new FormData(form));
+      const rememberChecked = Boolean(query('#remember-password', form)?.checked);
+      delete rawPayload.rememberPassword;
       const result = await api(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(Object.fromEntries(new FormData(form))),
+        body: JSON.stringify(rawPayload),
       });
+      if (form.dataset.mode !== 'register') {
+        if (rememberChecked) {
+          saveLoginCredentials(String(rawPayload.email || '').trim(), String(rawPayload.password || ''));
+        } else {
+          clearSavedLogin();
+        }
+      } else if (rememberChecked) {
+        saveLoginCredentials(String(rawPayload.email || '').trim(), String(rawPayload.password || ''));
+      }
       await enterWorkspace(result.user, undefined, { suppressOnboarding: Boolean(result.recoveryKey) });
       if (result.recoveryKey) {
         showRecoveryKeyDialog(result.recoveryKey, result.user.email);
@@ -2498,7 +2565,9 @@ function bindEvents() {
         body: JSON.stringify(payload),
       });
       resetDialog.close();
+      clearSavedLogin();
       query('#auth-form [name="email"]').value = payload.email.trim();
+      query('#auth-form [name="password"]').value = '';
       toast('密码已重设，请使用新密码登录。');
       if (result.recoveryKey) showRecoveryKeyDialog(result.recoveryKey, payload.email.trim());
     } catch (error) {

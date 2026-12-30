@@ -1064,7 +1064,7 @@ test('future dates are rejected, dashboard recent preserves content, and pattern
   const futureCreate = await server.request('/api/transactions', {
     method: 'POST',
     cookie,
-    body: { kind: 'expense', amount: 25, category: '餐饮', occurredOn: '2026-12-31', content: '未来消费' },
+    body: { kind: 'expense', amount: 25, category: '餐饮', occurredOn: '2099-01-01', content: '未来消费' },
   });
   assert.equal(futureCreate.response.status, 400);
   assert.match(futureCreate.payload.error, /不能晚于今天/);
@@ -1110,7 +1110,7 @@ test('future dates are rejected, dashboard recent preserves content, and pattern
   const futureUpdate = await server.request(`/api/transactions/${created.payload.id}`, {
     method: 'PUT',
     cookie,
-    body: { kind: 'expense', amount: 18, category: '餐饮', occurredOn: '2026-12-31' },
+    body: { kind: 'expense', amount: 18, category: '餐饮', occurredOn: '2099-01-01' },
   });
   assert.equal(futureUpdate.response.status, 400);
 
